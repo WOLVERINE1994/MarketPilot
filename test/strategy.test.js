@@ -124,3 +124,13 @@ test("pullback entries add a trade in an established trend after a dip to the sl
   const [entry] = pull.onCandle(resume);
   assert.equal(entry?.type, "ENTRY"); assert.equal(entry.side, "BUY"); assert.match(entry.reason, /Pullback to EMA 21 in an uptrend/);
 });
+
+test("optimizer splits trades into learn/check periods and only qualifies settings profitable in both", async () => {
+  const { optimize } = await import("../src/backtest.js");
+  const ones = [];
+  for (const c of series()) for (let m = 0; m < 5; m++) ones.push({ ...c, time: c.time + m * 60000 });
+  const res = optimize(ones, { base: cfg, risk: { costPerTrade: 60, dailyLossLimit: 1500, maxTradesPerDay: 4 }, product: PRODUCTS.CRUDEOILM, mode: "FUTURES", grid: [{ timeframe: 5 }, { timeframe: 15 }] });
+  assert.equal(res.rows.length, 2);
+  for (const r of res.rows) { assert.ok("learn" in r && "check" in r && "all" in r); assert.equal(r.qualifies, false); } // too few trades to qualify
+  assert.equal(res.firstDay, "2026-11-16");
+});

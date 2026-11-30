@@ -4,7 +4,7 @@ import path from "node:path";
 import { loadEnv, readConfig, PRODUCTS } from "./config.js";
 import { SmartApiClient } from "./smartapi.js";
 import { selectContracts, parseInstruments } from "./contracts.js";
-import { backtest, applyDailyRules, stats as summarize } from "./backtest.js";
+import { backtest, applyDailyRules, stats as summarize, optimize, defaultGrid } from "./backtest.js";
 import { istDay, istClock } from "./time.js";
 import { aggregate } from "./candles.js";
 
@@ -15,6 +15,7 @@ import { aggregate } from "./candles.js";
 //   npm run backtest -- --product SENSEX --csv sensex.csv --lot 20
 //   npm run backtest -- --product NIFTY --days 120 --timeframe 15 --atr-stop 1.2 --rr 2.5   (compare settings)
 //   npm run backtest -- --product NIFTY --days 120 --compare   (breakeven+costs / trailing / pullback, side by side)
+//   npm run backtest -- --product SENSEX --days 120 --optimize   (search ~70 settings, learn/check split)
 //   flags: --cover-costs  --trail 1  --pullback
 // CSV columns: time,open,high,low,close[,volume]  (time as ISO or "YYYY-MM-DD HH:MM" IST)
 const argv = process.argv.slice(2);
@@ -36,6 +37,23 @@ function readCsv(file) {
 }
 
 async function fromAngel(days) {
+  // Reuse today's download (saves time and avoids Angel One's access-rate limit on repeat runs).
+  const cacheFile = path.join(config.dataDir, `history-${productKey}-${days}d.json`);
+  try {
+    const cached = JSON.parse(readFileSync(cacheFile, "utf8"));
+    if (cached.day === istDay(Date.now()) && cached.candles?.length) {
+      lotSize = Number(opt("lot")) || cached.lotSize || lotSize;
+      console.log(`Using today's saved ${product.label} candles (${cached.candles.length}).`);
+      return cached.candles;
+    }
+  } catch { /* no cache yet */ }
+  const candles = await downloadFromAngel(days);
+  mkdirSync(config.dataDir, { recursive: true });
+  writeFileSync(cacheFile, JSON.stringify({ day: istDay(Date.now()), lotSize, candles }));
+  return candles;
+}
+
+async function downloadFromAngel(days) {
   const client = new SmartApiClient(config.angel, { dataDir: config.dataDir, askTotp: async () => {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     try { return (await rl.question("Angel One TOTP code: ")).trim(); } finally { rl.close(); }
@@ -75,11 +93,35 @@ if (opt("rr")) overrides.riskReward = Number(opt("rr"));
 if (opt("trail")) overrides.trailAtr = Number(opt("trail"));
 if (argv.includes("--cover-costs")) overrides.breakevenCoverCosts = true;
 if (argv.includes("--pullback")) overrides.pullbackEntries = true;
-const strategy = { ...config.strategy, ...(product.kind === "INDEX" ? config.indexSession : {}), ...overrides };
+const strategy = { ...config.strategy, ...(product.kind === "INDEX" ? config.indexSession : {}), ...config.productStrategy[productKey], ...overrides };
+const money = n => (n == null ? "—" : `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`);
+
+if (argv.includes("--optimize")) {
+  console.log(`\nTrying ${defaultGrid().length} combinations of settings for ${product.label}… (about a minute)`);
+  const { rows, splitDay, firstDay, lastDay } = optimize(candles, { base: strategy, risk: config.risk, product: { ...product, multiplier: lotSize }, mode, grid: defaultGrid() });
+  const current = optimize(candles, { base: strategy, risk: config.risk, product: { ...product, multiplier: lotSize }, mode, grid: [{}] }).rows[0];
+  const label = st => `${st.timeframe}m candles, stop ${st.atrStop}×ATR, target ${st.riskReward}R${st.trailAtr ? ", trailing" : ""}`;
+  const line = (name, r) => console.log(`${name.padEnd(44)} ${money(r.learn.net).padStart(9)} ${money(r.check.net).padStart(9)} ${money(r.all.net).padStart(9)} ${String(r.all.trades).padStart(6)} ${String(r.all.winRate ?? "—").padStart(6)} ${money(r.all.maxDrawdown).padStart(9)} ${String(r.all.worstLosingStreak).padStart(6)}`);
+  console.log(`\nLearn period ${firstDay} → before ${splitDay} · Check period ${splitDay} → ${lastDay} (the check period was not used to choose)`);
+  console.log(`${"Settings".padEnd(44)} ${"Learn".padStart(9)} ${"Check".padStart(9)} ${"Total".padStart(9)} ${"Trades".padStart(6)} ${"Win%".padStart(6)} ${"MaxDD".padStart(9)} ${"Streak".padStart(6)}`);
+  line("Your current settings", current);
+  const good = rows.filter(r => r.qualifies);
+  for (const r of good.slice(0, 5)) line(label(r.settings), r);
+  if (!good.length) {
+    console.log("\n❌ No combination made money in BOTH periods. This strategy has no reliable edge on " + product.label + " — trade it with your own judgment and keep its signals as a heads-up only.");
+  } else {
+    const best = good[0].settings;
+    console.log(`\n✅ Best that made money in both periods: ${label(best)}.`);
+    console.log(`To use it for ${product.label} only, add these lines to your .env and restart MarketPilot:`);
+    console.log(`  ${productKey}_TIMEFRAME=${best.timeframe}\n  ${productKey}_ATR_STOP=${best.atrStop}\n  ${productKey}_RISK_REWARD=${best.riskReward}\n  ${productKey}_TRAIL_ATR=${best.trailAtr}\n  ${productKey}_BREAKEVEN_COVER_COSTS=true`);
+    console.log("Option results are estimates (no time decay); real results are usually somewhat lower.");
+  }
+  console.log("Past results do not guarantee future results.");
+  process.exit(0);
+}
 const { trades, stats } = backtest(candles, { strategy, risk: config.risk, product: { ...product, multiplier: lotSize }, mode });
 const { taken, skipped } = applyDailyRules(trades, config.risk);
 const ruled = summarize(taken, aggregate(candles, strategy.timeframe));
-const money = n => (n == null ? "—" : `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`);
 const pct = n => (config.risk.capital ? ` (${Math.round((n / config.risk.capital) * 100)}% of capital)` : "");
 const block = (title, st) => {
   console.log(`\n--- ${title} ---`);

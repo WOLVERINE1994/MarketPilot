@@ -36,6 +36,25 @@ export function loadEnv(file = path.join(process.cwd(), ".env")) {
   if (existsSync(file)) process.loadEnvFile(file);
 }
 
+/**
+ * Per-instrument strategy settings, e.g. SENSEX_TIMEFRAME=15, SENSEX_ATR_STOP=1,
+ * SENSEX_RISK_REWARD=3, SENSEX_TRAIL_ATR=1, SENSEX_BREAKEVEN_COVER_COSTS=true,
+ * SENSEX_PULLBACK_ENTRIES=false. Unset values use the general settings.
+ */
+export function productOverrides(env, key) {
+  const o = {}, n = v => (v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined), b = v => (v === undefined || v === "" ? undefined : /^(1|true|yes)$/i.test(v));
+  const set = (k, v) => { if (v !== undefined) o[k] = v; };
+  const tf = n(env[`${key}_TIMEFRAME`]);
+  set("timeframe", tf !== undefined ? Math.max(1, Math.round(tf)) : undefined);
+  set("atrStop", n(env[`${key}_ATR_STOP`]));
+  set("riskReward", n(env[`${key}_RISK_REWARD`]));
+  set("trailAtr", n(env[`${key}_TRAIL_ATR`]));
+  set("breakevenAtR", n(env[`${key}_BREAKEVEN_AT_R`]));
+  set("breakevenCoverCosts", b(env[`${key}_BREAKEVEN_COVER_COSTS`]));
+  set("pullbackEntries", b(env[`${key}_PULLBACK_ENTRIES`]));
+  return o;
+}
+
 export function readConfig(env = process.env) {
   const products = (env.PRODUCTS || "CRUDEOILM,SILVERM,NIFTY,BANKNIFTY,SENSEX").split(",").map(s => s.trim().toUpperCase()).filter(k => PRODUCTS[k]);
   return {
@@ -85,6 +104,7 @@ export function readConfig(env = process.env) {
     crudeTrade: (env.CRUDE_TRADE || "OPTIONS").toUpperCase() === "FUTURES" ? "FUTURES" : "OPTIONS",
     optionStrike: ["ATM", "ITM1", "OTM1"].includes((env.OPTION_STRIKE || "").toUpperCase()) ? env.OPTION_STRIKE.toUpperCase() : "ATM",
     products,
+    productStrategy: Object.fromEntries(Object.keys(PRODUCTS).map(k => [k, productOverrides(env, k)])),
     telegram: { token: env.TELEGRAM_BOT_TOKEN?.trim() || "", chatId: env.TELEGRAM_CHAT_ID?.trim() || "" },
     server: { port: num(env.PORT, 3100), host: env.HOST?.trim() || "127.0.0.1", password: env.DASHBOARD_PASSWORD || "" },
     dataDir: env.MARKETPILOT_DATA_DIR || path.join(process.cwd(), "data"),

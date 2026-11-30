@@ -241,6 +241,13 @@ test("demo feed produces a working desk with option premiums for every product",
   for (const p of snap.products) { assert.ok(p.status.ready, p.key); assert.ok(p.price > 0, p.key); assert.ok(p.lotSize > 0, p.key); }
   assert.deepEqual(snap.products.filter(p => p.kind === "INDEX").map(p => p.lotSize), [65, 30, 60, 120, 20, 30]);
   assert.equal(snap.products.find(p => p.key === "SENSEX").session.squareOff, "15:15");
+  // Per-instrument settings: Sensex on 3-minute candles while the rest stay on 5.
+  const cfg2 = readConfig({ PRODUCTS: "NIFTY,SENSEX", SENSEX_TIMEFRAME: "3", MARKETPILOT_DATA_DIR: mkdtempSync(path.join(tmpdir(), "mp-")) });
+  const desk2 = new Desk(cfg2, new DemoFeed({ speed: 1 }), { journal: new Journal(cfg2.dataDir), notifier: new Notifier({}, { log: () => {} }) });
+  await desk2.start(); desk2.stop();
+  const s2 = desk2.snapshot().products;
+  assert.deepEqual(s2.map(p => p.timeframe), [5, 3]);
+  const c = s2[1].candles; assert.equal(c[1].time - c[0].time, 3 * 60000);
   const [k] = feed.optionMeta.keys(); const [exch, token] = k.split("|");
   const q = await feed.quotes([{ exch, token }]);
   assert.ok([...q.values()][0].ltp > 0);

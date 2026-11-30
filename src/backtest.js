@@ -23,6 +23,23 @@ export function backtest(candles1m, { strategy, risk, product, mode = "OPTIONS",
   return { trades, stats: stats(trades, candles), candles: candles.length };
 }
 
+/**
+ * Apply your daily money rules the way you would follow them live: once a day's
+ * closed trades have lost DAILY_LOSS_LIMIT, or MAX_TRADES_PER_DAY trades were
+ * taken, the rest of that day's signals are skipped.
+ */
+export function applyDailyRules(trades, { dailyLossLimit, maxTradesPerDay }) {
+  const taken = [], skipped = [];
+  let day = null, pnl = 0, count = 0;
+  for (const t of trades) {
+    const d = istDay(t.entryTime);
+    if (d !== day) { day = d; pnl = 0; count = 0; }
+    if (pnl <= -dailyLossLimit || count >= maxTradesPerDay) { skipped.push(t); continue; }
+    taken.push(t); pnl += t.pnl; count++;
+  }
+  return { taken, skipped };
+}
+
 export function stats(trades, candles = []) {
   const wins = trades.filter(t => t.pnl > 0), losses = trades.filter(t => t.pnl <= 0);
   const net = trades.reduce((a, t) => a + t.pnl, 0);

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Strategy } from "../src/strategy.js";
-import { backtest, stats } from "../src/backtest.js";
+import { backtest, stats, applyDailyRules } from "../src/backtest.js";
 import { readConfig, PRODUCTS } from "../src/config.js";
 import { istToMs } from "../src/time.js";
 
@@ -76,4 +76,13 @@ test("backtest replays the same strategy with intrabar stop-first fills and repo
   assert.equal(opt.trades[0].pnl, Math.round((t.points * 0.5 * 10 - 60) * 100) / 100);
   const st = stats([{ pnl: 100, exitTime: T0 }, { pnl: -50, exitTime: T0 }, { pnl: -50, exitTime: T0 + 86400000 }, { pnl: 200, exitTime: T0 + 86400000 }]);
   assert.deepEqual([st.trades, st.winRate, st.net, st.profitFactor, st.maxDrawdown, st.worstLosingStreak, st.greenDays, st.redDays], [4, 50, 200, 3, 100, 2, 2, 0]);
+});
+
+test("daily rules skip the rest of a day after the loss limit or trade cap", () => {
+  const d1 = istToMs("2026-11-16", "10:00"), d2 = istToMs("2026-11-17", "10:00");
+  const t = (time, pnl) => ({ entryTime: time, exitTime: time + 60000, pnl });
+  const trades = [t(d1, -900), t(d1 + 1e6, -700), t(d1 + 2e6, 3000), t(d2, 100), t(d2 + 1e6, 100), t(d2 + 2e6, 100), t(d2 + 3e6, 100), t(d2 + 4e6, 100)];
+  const { taken, skipped } = applyDailyRules(trades, { dailyLossLimit: 1500, maxTradesPerDay: 4 });
+  assert.equal(taken.length, 6); // day 1: two losses hit -1600, third signal skipped; day 2: capped at 4
+  assert.deepEqual(skipped.map(x => x.pnl), [3000, 100]);
 });

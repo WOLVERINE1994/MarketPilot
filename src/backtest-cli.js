@@ -4,14 +4,16 @@ import path from "node:path";
 import { loadEnv, readConfig, PRODUCTS } from "./config.js";
 import { SmartApiClient } from "./smartapi.js";
 import { selectContracts, parseInstruments } from "./contracts.js";
-import { backtest } from "./backtest.js";
+import { backtest, applyDailyRules, stats as summarize } from "./backtest.js";
 import { istDay, istClock } from "./time.js";
+import { aggregate } from "./candles.js";
 
 // Usage:
 //   npm run backtest -- --product CRUDEOILM --days 60
 //   npm run backtest -- --product NIFTY --days 120
 //   npm run backtest -- --product SILVERM --csv my-1min-data.csv
 //   npm run backtest -- --product SENSEX --csv sensex.csv --lot 20
+//   npm run backtest -- --product NIFTY --days 120 --timeframe 15 --atr-stop 1.2 --rr 2.5   (compare settings)
 // CSV columns: time,open,high,low,close[,volume]  (time as ISO or "YYYY-MM-DD HH:MM" IST)
 const argv = process.argv.slice(2);
 const opt = name => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
@@ -63,13 +65,26 @@ const candles = opt("csv") ? readCsv(opt("csv")) : await fromAngel(days);
 if (!candles.length) { console.error("No candles to test."); process.exit(1); }
 if (!lotSize) lotSize = Number(opt("lot")) || null;
 if (!lotSize) { console.error(`Lot size unknown for ${product.label}; pass --lot <qty> (e.g. --lot 65 for Nifty).`); process.exit(1); }
-const strategy = product.kind === "INDEX" ? { ...config.strategy, ...config.indexSession } : config.strategy;
+// Optional overrides to compare settings without editing .env, e.g. --timeframe 15 --atr-stop 1.2 --rr 2.5
+const overrides = {};
+if (opt("timeframe")) overrides.timeframe = Math.max(1, Math.round(Number(opt("timeframe"))));
+if (opt("atr-stop")) overrides.atrStop = Number(opt("atr-stop"));
+if (opt("rr")) overrides.riskReward = Number(opt("rr"));
+const strategy = { ...config.strategy, ...(product.kind === "INDEX" ? config.indexSession : {}), ...overrides };
 const { trades, stats } = backtest(candles, { strategy, risk: config.risk, product: { ...product, multiplier: lotSize }, mode });
+const { taken, skipped } = applyDailyRules(trades, config.risk);
+const ruled = summarize(taken, aggregate(candles, strategy.timeframe));
 const money = n => (n == null ? "—" : `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`);
-console.log(`\n=== Backtest: ${product.label} · ${mode} · lot ${lotSize} · ${config.strategy.timeframe}m candles · ${istDay(candles[0].time)} → ${istDay(candles.at(-1).time)} ===`);
-console.log(`Trades ${stats.trades} | Win rate ${stats.winRate ?? "—"}% | Net ${money(stats.net)} after ₹${config.risk.costPerTrade}/trade costs`);
-console.log(`Avg win ${money(stats.avgWin)} | Avg loss ${money(stats.avgLoss)} | Profit factor ${stats.profitFactor ?? "—"} | Per trade ${money(stats.expectancy)}`);
-console.log(`Max drawdown ${money(stats.maxDrawdown)} | Worst losing streak ${stats.worstLosingStreak} | Green days ${stats.greenDays}/${stats.daysWithTrades} | Best day ${money(stats.bestDay)} | Worst day ${money(stats.worstDay)}`);
+const pct = n => (config.risk.capital ? ` (${Math.round((n / config.risk.capital) * 100)}% of capital)` : "");
+const block = (title, st) => {
+  console.log(`\n--- ${title} ---`);
+  console.log(`Trades ${st.trades} | Win rate ${st.winRate ?? "—"}% | Net ${money(st.net)} after ₹${config.risk.costPerTrade}/trade costs`);
+  console.log(`Avg win ${money(st.avgWin)} | Avg loss ${money(st.avgLoss)} | Profit factor ${st.profitFactor ?? "—"} | Per trade ${money(st.expectancy)}`);
+  console.log(`Max drawdown ${money(st.maxDrawdown)}${pct(st.maxDrawdown)} | Worst losing streak ${st.worstLosingStreak} | Green days ${st.greenDays}/${st.daysWithTrades} | Best day ${money(st.bestDay)} | Worst day ${money(st.worstDay)}`);
+};
+console.log(`\n=== Backtest: ${product.label} · ${mode} · lot ${lotSize} · ${strategy.timeframe}m candles · stop ${strategy.atrStop}×ATR · target ${strategy.riskReward}R · ${istDay(candles[0].time)} → ${istDay(candles.at(-1).time)} ===`);
+block("Every signal", stats);
+block(`Following your daily rules (stop after -₹${config.risk.dailyLossLimit} or ${config.risk.maxTradesPerDay} trades a day; ${skipped.length} signals skipped)`, ruled);
 if (mode === "OPTIONS") console.log("Note: option results are estimated from futures moves × delta 0.5 and ignore time decay — expect real results to be somewhat worse.");
 console.log("Past results do not guarantee future results.\n");
 mkdirSync(config.dataDir, { recursive: true });

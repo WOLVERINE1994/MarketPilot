@@ -11,7 +11,7 @@ const key = (process.argv[2] || "SENSEX").toUpperCase();
 const product = PRODUCTS[key];
 if (!product) { console.log(`Unknown product ${key}`); process.exit(1); }
 
-const client = new SmartApiClient(config.angel, { dataDir: config.dataDir, backoffMs: 1500 });
+const client = new SmartApiClient(config.angel, { dataDir: config.dataDir });
 await client.login();
 const rows = await client.instruments([key]);
 const { underlying } = selectContracts(rows, product, istDay(Date.now()), { skipExpiryDay: config.skipExpiryDay });
@@ -26,7 +26,7 @@ tries.push(["Nifty index NSE ONE_MINUTE (for comparison)", "NSE", "99926000", "O
 
 const to = Date.now(), from = to - 2 * 86400000;
 for (const [label, exchange, symboltoken, interval] of tries) {
-  await new Promise(r => setTimeout(r, 1500));
+  await new Promise(r => setTimeout(r, 3000));
   await client.ensureSession();
   const res = await fetch("https://apiconnect.angelone.in/rest/secure/angelbroking/historical/v1/getCandleData", {
     method: "POST", headers: client.headers(),

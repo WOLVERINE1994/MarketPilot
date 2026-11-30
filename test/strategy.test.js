@@ -153,3 +153,28 @@ test("opening-range breakout enters once when price closes above the first 15 mi
   assert.equal(plain.onCandle(breakout).filter(x => x.type === "ENTRY").length, 0); // off by default
   assert.equal(s.orb.longDone, true);
 });
+
+test("failed breakout exits at once; 2-candle confirmation waits for a second close beyond the range", () => {
+  const base = { ...cfg, ...readConfig({}).indexSession, orbEntries: true, orbMinutes: 15 };
+  const prev = istToMs("2026-11-27", "09:15"), today = istToMs("2026-11-30", "09:15");
+  const make = extra => {
+    const s = new Strategy({ ...base, ...extra });
+    const hist = []; let p = 100;
+    for (let i = 0; i < 75; i++) { p += (i % 3 === 2 ? -0.15 : 0.2); hist.push({ time: prev + i * step, open: p - 0.1, high: p + 0.2, low: p - 0.2, close: p, volume: 0 }); }
+    s.warm(hist);
+    for (let k = 0; k < 3; k++) s.onCandle({ time: today + k * step, open: p, high: p + 0.5, low: p - 0.5, close: p + 0.1, volume: 0 });
+    return { s, lvl: p };
+  };
+  const bar = (k, o, c, lvl) => ({ time: today + k * step, open: lvl + o, high: lvl + Math.max(o, c) + 0.1, low: lvl + Math.min(o, c) - 0.1, close: lvl + c, volume: 0 });
+
+  const a = make({});
+  const [entry] = a.s.onCandle(bar(3, 0.3, 1.5, a.lvl)).filter(e => e.type === "ENTRY");
+  assert.equal(entry.side, "BUY"); assert.equal(a.s.position.kind, "ORB");
+  const [out] = a.s.onCandle(bar(4, 1.4, 0.2, a.lvl)); // closes back below the range high (lvl + 0.5)
+  assert.equal(out.type, "EXIT"); assert.equal(out.reason, "Breakout failed — price back inside the opening range");
+
+  const b = make({ orbConfirm: true });
+  assert.equal(b.s.onCandle(bar(3, 0.3, 1.5, b.lvl)).filter(e => e.type === "ENTRY").length, 0); // first close above: wait
+  const [confirmed] = b.s.onCandle(bar(4, 1.5, 2.0, b.lvl)).filter(e => e.type === "ENTRY");
+  assert.equal(confirmed?.side, "BUY"); assert.match(confirmed.reason, /confirmed by 2 candles/);
+});

@@ -54,6 +54,7 @@ export function productOverrides(env, key) {
   set("pullbackEntries", b(env[`${key}_PULLBACK_ENTRIES`]));
   set("orbEntries", b(env[`${key}_ORB_ENTRIES`]));
   set("orbMinutes", n(env[`${key}_ORB_MINUTES`]));
+  set("orbConfirm", b(env[`${key}_ORB_CONFIRM`]));
   return o;
 }
 
@@ -91,6 +92,7 @@ export function readConfig(env = process.env) {
       pullbackEntries: /^(1|true|yes)$/i.test(env.PULLBACK_ENTRIES ?? ""),
       orbEntries: /^(1|true|yes)$/i.test(env.ORB_ENTRIES ?? ""),
       orbMinutes: num(env.ORB_MINUTES, 15),
+      orbConfirm: /^(1|true|yes)$/i.test(env.ORB_CONFIRM ?? ""),
       marketOpen: "09:00", // MCX
       // MCX commodity session (IST)
       entryStart: time(env.ENTRY_START, "09:15"),

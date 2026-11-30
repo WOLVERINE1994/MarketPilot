@@ -22,7 +22,10 @@ const WINDOW = 300; // candles kept for indicators (EMA 50 is fully settled well
  *  ORB_ENTRIES        opening-range breakout: after the first ORB_MINUTES of the
  *                     session, enter once per direction per day when a candle closes
  *                     beyond that range (with the fast EMA agreeing). Built for
- *                     strong trend days that start right at the open.
+ *                     strong trend days that start right at the open. If a candle
+ *                     closes back inside the range, the breakout has failed and the
+ *                     trade is closed at once (small loss instead of the full stop).
+ *  ORB_CONFIRM        require 2 consecutive closes beyond the range before entering.
  *
  * The same class drives live signals and the backtester, so backtest numbers
  * describe exactly what the live desk would have said.
@@ -150,7 +153,10 @@ export class Strategy {
     if (this.position) {
       const p = this.position;
       const against = p.side === "BUY" ? fast[i] < slow[i] : fast[i] > slow[i];
+      // Failed breakout: a candle closes back inside the opening range → get out with a small loss.
+      const failed = p.kind === "ORB" && (p.side === "BUY" ? price < p.orbHigh : price > p.orbLow);
       if (this.pastSquareOff(closeTime)) events.push(this.exit(price, closeTime, "Intraday square-off time"));
+      else if (failed) events.push(this.exit(price, closeTime, "Breakout failed — price back inside the opening range"));
       else if (against) events.push(this.exit(price, closeTime, "Trend reversed (EMA crossover against the trade)"));
       return events;
     }
@@ -176,19 +182,27 @@ export class Strategy {
       if (up || down) { side = up ? "BUY" : "SELL"; why = `Pullback to EMA ${this.cfg.emaSlow} in ${up ? "an uptrend" : "a downtrend"}, resumed`; }
     }
     const o = this.orb;
-    if (!side && this.cfg.orbEntries && o?.complete && o.day === istDay(candle.time)) {
+    let kind = side ? "TREND" : null;
+    if (this.cfg.orbEntries && o?.complete && o.day === istDay(candle.time)) {
       const margin = 0.1 * a[i];
-      if (!o.longDone && price > o.high + margin && fast[i] > slow[i] && candle.close > candle.open) {
-        side = "BUY"; o.longDone = true; why = `Broke above the opening range (${o.high.toFixed(2)}) — strong-day breakout`;
-      } else if (!o.shortDone && price < o.low - margin && fast[i] < slow[i] && candle.close < candle.open) {
-        side = "SELL"; o.shortDone = true; why = `Broke below the opening range (${o.low.toFixed(2)}) — strong-day breakdown`;
+      // Count consecutive closes beyond the range (for the optional 2-candle confirmation).
+      o.aboveRun = price > o.high + margin ? (o.aboveRun || 0) + 1 : 0;
+      o.belowRun = price < o.low - margin ? (o.belowRun || 0) + 1 : 0;
+      const need = this.cfg.orbConfirm ? 2 : 1;
+      if (!side && !o.longDone && o.aboveRun >= need && fast[i] > slow[i] && candle.close > candle.open) {
+        side = "BUY"; kind = "ORB"; o.longDone = true;
+        why = `Broke above the opening range (${o.high.toFixed(2)})${need > 1 ? ", confirmed by 2 candles" : ""} — strong-day breakout`;
+      } else if (!side && !o.shortDone && o.belowRun >= need && fast[i] < slow[i] && candle.close < candle.open) {
+        side = "SELL"; kind = "ORB"; o.shortDone = true;
+        why = `Broke below the opening range (${o.low.toFixed(2)})${need > 1 ? ", confirmed by 2 candles" : ""} — strong-day breakdown`;
       }
     }
     if (!side) return events;
     const sign = side === "BUY" ? 1 : -1;
     const stop = this.roundTick(price - sign * this.cfg.atrStop * a[i]), risk = Math.abs(price - stop);
     if (!(risk > 0)) return events;
-    this.position = { side, entry: price, stop, target: this.roundTick(price + sign * risk * this.cfg.riskReward), risk, time: closeTime };
+    this.position = { side, entry: price, stop, target: this.roundTick(price + sign * risk * this.cfg.riskReward), risk, time: closeTime, kind };
+    if (kind === "ORB") { this.position.orbHigh = o.high; this.position.orbLow = o.low; }
     events.push({ type: "ENTRY", side, price, stop: this.position.stop, target: this.position.target, risk, time: closeTime,
       reason: `${why}; RSI ${r[i].toFixed(1)}; ATR ${a[i].toFixed(2)}` });
     return events;

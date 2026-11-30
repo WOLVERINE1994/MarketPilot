@@ -93,10 +93,12 @@ export function optimize(candles1m, { base, risk, product, mode, grid, learnFrac
 
 export function defaultGrid() {
   const grid = [];
-  for (const timeframe of [3, 5, 10, 15]) for (const atrStop of [1, 1.5, 2]) for (const orbEntries of [false, true]) {
+  // ORB variants: off, on, on with 2-candle confirmation.
+  const orbs = [{ orbEntries: false, orbConfirm: false }, { orbEntries: true, orbConfirm: false }, { orbEntries: true, orbConfirm: true }];
+  for (const timeframe of [3, 5, 10, 15]) for (const atrStop of [1, 1.5, 2]) for (const orb of orbs) {
     // Fixed targets (with and without trailing) plus "no target, let it run with a trailing stop".
-    for (const riskReward of [1.5, 2, 3]) for (const trailAtr of [0, 1]) grid.push({ timeframe, atrStop, riskReward, trailAtr, orbEntries, breakevenCoverCosts: true, pullbackEntries: false });
-    for (const trailAtr of [1, 1.5]) grid.push({ timeframe, atrStop, riskReward: 20, trailAtr, orbEntries, breakevenCoverCosts: true, pullbackEntries: false });
+    for (const riskReward of [1.5, 2, 3]) for (const trailAtr of [0, 1]) grid.push({ timeframe, atrStop, riskReward, trailAtr, ...orb, breakevenCoverCosts: true, pullbackEntries: false });
+    for (const trailAtr of [1, 1.5]) grid.push({ timeframe, atrStop, riskReward: 20, trailAtr, ...orb, breakevenCoverCosts: true, pullbackEntries: false });
   }
   return grid;
 }

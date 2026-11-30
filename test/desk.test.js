@@ -252,3 +252,12 @@ test("demo feed produces a working desk with option premiums for every product",
   const q = await feed.quotes([{ exch, token }]);
   assert.ok([...q.values()][0].ltp > 0);
 });
+
+test("dashboard problem messages clear themselves after 2 minutes", async () => {
+  const { desk } = setup();
+  await desk.start(); desk.stop();
+  desk.notice("Internet problem: couldn't reach Angel One (fetch failed).");
+  assert.match(desk.snapshot().feed.message, /Internet problem/);
+  desk.status.messageAt -= 121000;
+  assert.equal(desk.snapshot().feed.message, "");
+});

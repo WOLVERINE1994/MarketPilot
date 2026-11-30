@@ -32,6 +32,9 @@ export class Desk extends EventEmitter {
 
   now() { return this.feed.now ? this.feed.now() : Date.now(); }
 
+  /** Show a problem on the dashboard; it disappears by itself after 2 minutes unless it happens again. */
+  notice(message) { this.status.message = message; this.status.messageAt = Date.now(); }
+
   async start() {
     const keys = this.config.products;
     const rows = await this.feed.contracts(keys);
@@ -39,7 +42,7 @@ export class Desk extends EventEmitter {
     for (const key of keys) {
       const product = PRODUCTS[key];
       const { underlying, optionExpiry, chain, multiplier } = selectContracts(rows, product, today, { skipExpiryDay: this.config.skipExpiryDay });
-      if (!underlying) { this.status.message = `No ${product.label} ${product.kind === "INDEX" ? "index" : "futures"} found in the instrument list`; continue; }
+      if (!underlying) { this.notice(`No ${product.label} ${product.kind === "INDEX" ? "index" : "futures"} found in the instrument list`); continue; }
       const trade = key === "CRUDEOILM" ? this.config.crudeTrade : "OPTIONS";
       const session = product.kind === "INDEX" ? this.config.indexSession : {};
       const p = { key, product, underlying, uKey: instKey(underlying), optionExpiry, chain, multiplier, trade, notes: [],
@@ -143,7 +146,7 @@ export class Desk extends EventEmitter {
         if (ev.type === "ENTRY") await this.enter(p, ev);
         else if (ev.type === "EXIT") await this.exit(p, ev);
         else if (ev.type === "TRAIL") await this.trail(p, ev);
-      } catch (error) { this.status.message = `Signal handling error: ${error.message}`; }
+      } catch (error) { this.notice(`Signal handling error: ${error.message}`); }
     }
     if (events.length) this.emit("update");
   }
@@ -256,7 +259,8 @@ export class Desk extends EventEmitter {
         action: live ? "IN TRADE" : st.ready ? "WAIT" : "WARMING UP" };
     });
     const day = this.dayStats();
-    return { now, feed: { ...this.status, ageSeconds: this.status.lastTick ? Math.round((now - this.status.lastTick) / 1000 / (this.feed.speed || 1)) : null },
+    const fresh = this.status.messageAt && Date.now() - this.status.messageAt < 120000;
+    return { now, feed: { ...this.status, message: fresh ? this.status.message : "", ageSeconds: this.status.lastTick ? Math.round((now - this.status.lastTick) / 1000 / (this.feed.speed || 1)) : null },
       config: { risk: this.config.risk, strategy: this.config.strategy, optionStrike: this.config.optionStrike, telegram: !!this.notifier?.telegram },
       day, products, signals: this.signals.slice(-20).reverse(), closed: this.closed.slice(-50).reverse(), demo: !!this.feed.demo, demoSpeed: this.feed.speed ?? null };
   }

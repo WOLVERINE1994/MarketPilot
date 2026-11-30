@@ -8,7 +8,7 @@ import { parseExpiry, istDay, istClock, istToMs } from "../src/time.js";
 import { parseFeedTime } from "../src/smartapi.js";
 import { selectContracts, pickOption, nearbyOptions } from "../src/contracts.js";
 import { planTrade } from "../src/risk.js";
-import { PRODUCTS, readConfig } from "../src/config.js";
+import { PRODUCTS, readConfig, productOverrides } from "../src/config.js";
 
 test("TOTP matches the RFC 6238 SHA-1 test vectors", () => {
   const key = Buffer.from("12345678901234567890");
@@ -148,4 +148,13 @@ test("trade plan estimates option stop/target from futures levels and warns with
   assert.equal(nifty.outlay, 7822.75); assert.equal(nifty.estLoss, 975 + cfg.costPerTrade); assert.equal(nifty.exch, "NFO");
   const noPremium = planTrade({ product: PRODUCTS.SILVERM, entry, risk: cfg, option });
   assert.ok(noPremium.warnings[0].includes("premium not received"));
+});
+
+test("per-instrument settings from .env (e.g. SENSEX_TIMEFRAME) override the general ones", () => {
+  const env = { SENSEX_TIMEFRAME: "3", SENSEX_ATR_STOP: "2", SENSEX_RISK_REWARD: "3", SENSEX_TRAIL_ATR: "0", SENSEX_BREAKEVEN_COVER_COSTS: "true" };
+  assert.deepEqual(productOverrides(env, "SENSEX"), { timeframe: 3, atrStop: 2, riskReward: 3, trailAtr: 0, breakevenCoverCosts: true });
+  const c = readConfig(env);
+  assert.deepEqual(c.productStrategy.NIFTY, {});
+  assert.equal(c.productStrategy.SENSEX.timeframe, 3);
+  assert.equal(c.strategy.timeframe, 5);
 });

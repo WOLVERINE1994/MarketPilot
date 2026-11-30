@@ -47,14 +47,15 @@ export class Desk extends EventEmitter {
       // Estimated costs expressed in chart points (for "breakeven + costs"): options move ≈ delta × the chart.
       const delta = trade === "OPTIONS" ? ({ ATM: 0.5, ITM1: 0.6, OTM1: 0.4 }[this.config.optionStrike] ?? 0.5) : 1;
       const costPoints = multiplier ? this.config.risk.costPerTrade / (multiplier * delta) : 0;
-      p.strategy = new Strategy({ ...this.config.strategy, ...session, tick: underlying.tickSize, costPoints });
+      p.settings = { ...this.config.strategy, ...session, ...(this.config.productStrategy?.[key] ?? {}) };
+      p.strategy = new Strategy({ ...p.settings, tick: underlying.tickSize, costPoints });
       if (product.kind === "COMMODITY" && underlying.lotSize && underlying.lotSize !== product.lot) p.notes.push(`Instrument list lot size is ${underlying.lotSize}, app assumes ${product.lot}; check MCX specs`);
       if (!chain.length) p.notes.push("No option contracts found — showing direction only");
-      p.builder = new CandleBuilder(this.config.strategy.timeframe, { onClose: c => this.onCandleClose(p, c) });
+      p.builder = new CandleBuilder(p.settings.timeframe, { onClose: c => this.onCandleClose(p, c) });
       const to = this.now(), from = to - 7 * 86400000;
       let history = [];
       try { history = await this.feed.history(underlying, from, to); } catch (e) { p.historyFailed = true; p.notes.push(`Could not load past candles yet (${e.message}); retrying every 2 minutes`); }
-      p.builder.seed(aggregate(history, this.config.strategy.timeframe), to);
+      p.builder.seed(aggregate(history, p.settings.timeframe), to);
       p.strategy.warm(p.builder.closed);
       // Restore an open paper trade after a restart so its stop/target keep being watched.
       const restored = this.open.find(t => t.product === key);
@@ -87,7 +88,7 @@ export class Desk extends EventEmitter {
       const to = this.now();
       const history = await this.feed.history(p.underlying, to - 7 * 86400000, to);
       if (history.length) {
-        p.builder.seed(aggregate(history, this.config.strategy.timeframe), to);
+        p.builder.seed(aggregate(history, p.settings.timeframe), to);
         if (!p.strategy.position) p.strategy.warm(p.builder.closed);
         p.historyFailed = false;
         p.notes = p.notes.filter(n => !n.startsWith("Could not load past candles"));
@@ -250,7 +251,7 @@ export class Desk extends EventEmitter {
       const last = this.signals.filter(s => s.product === p.key).at(-1) ?? null;
       const tick = this.quotes.get(p.uKey);
       return { key: p.key, label: p.product.label, kind: p.product.kind, exch: p.underlying.exch, unit: p.product.unit, trade: p.trade, underlying: p.underlying,
-        optionExpiry: p.optionExpiry, lotSize: p.multiplier, session: p.product.kind === "INDEX" ? this.config.indexSession : { entryStart: this.config.strategy.entryStart, entryEnd: this.config.strategy.entryEnd, squareOff: this.config.strategy.squareOff },
+        optionExpiry: p.optionExpiry, lotSize: p.multiplier, timeframe: p.settings.timeframe, settings: { atrStop: p.settings.atrStop, riskReward: p.settings.riskReward, trailAtr: p.settings.trailAtr }, session: p.product.kind === "INDEX" ? this.config.indexSession : { entryStart: this.config.strategy.entryStart, entryEnd: this.config.strategy.entryEnd, squareOff: this.config.strategy.squareOff },
         price, prevClose: tick?.prevClose ?? null, tickTime: tick?.time ?? null, candles, status: st, open: live, lastSignal: last, options: atm, notes: p.notes,
         action: live ? "IN TRADE" : st.ready ? "WAIT" : "WARMING UP" };
     });

@@ -131,7 +131,7 @@ function productCard(p, cfg) {
   }
   const opts = p.options.map(o => `<div class="opt"><span>${o.type === "CE" ? "If BUY → " : "If SELL → "}${esc(o.symbol)}</span><b>₹${num(o.ltp, 1)}</b> <span>1 lot ≈ ${money(o.lotCost)}${o.lotCost > cfg.risk.capital ? " · above capital" : ""}</span></div>`).join("");
   return `<article class="card" id="card-${p.key}">
-    <div class="card-head"><h2>${esc(p.label)}</h2><small>${esc(p.underlying.symbol)} · ${p.trade === "OPTIONS" ? "CE/PE" : "futures"}${p.lotSize ? ` · lot ${p.lotSize}` : ""} · ${p.session.entryStart}–${p.session.squareOff}</small></div>
+    <div class="card-head"><h2>${esc(p.label)}</h2><small>${esc(p.underlying.symbol)} · ${p.trade === "OPTIONS" ? "CE/PE" : "futures"}${p.lotSize ? ` · lot ${p.lotSize}` : ""} · ${p.timeframe}m · ${p.session.entryStart}–${p.session.squareOff}</small></div>
     <div class="price"><b>${num(p.price, 0)}</b>${change != null ? `<span class="${change >= 0 ? "up" : "down"}">${change >= 0 ? "▲" : "▼"} ${num(Math.abs(change), 0)} (${num(change / p.prevClose * 100)}%)</span>` : ""}<span class="pill ${p.status.trend === "UPTREND" ? "ok" : p.status.trend === "DOWNTREND" ? "bad" : ""}">${esc(p.status.trend)}</span></div>
     ${box}
     ${chart(p.candles, p.open)}

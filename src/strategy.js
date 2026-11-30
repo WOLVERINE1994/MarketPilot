@@ -1,6 +1,8 @@
 import { ema, rsi, atr } from "./indicators.js";
 import { hhmmToMinutes, istDay, istMinutes } from "./time.js";
 
+const WINDOW = 300; // candles kept for indicators (EMA 50 is fully settled well within this)
+
 /**
  * EMA-crossover trend strategy with RSI filter and ATR stop.
  *
@@ -37,7 +39,7 @@ export class Strategy {
 
   /** Load history without generating trades. */
   warm(candles) {
-    this.candles = candles.slice(-1000).map(c => ({ ...c }));
+    this.candles = candles.slice(-WINDOW).map(c => ({ ...c }));
     this.compute();
   }
 
@@ -131,7 +133,7 @@ export class Strategy {
     if (this.position && istDay(candle.time) !== istDay(this.position.time)) events.push(this.exit(candle.open, candle.time, "New day: position closed at open"));
     if (intrabar && this.position) events.push(...this.checkLevels(candle.low, candle.high, candle.open, closeTime));
     this.candles.push({ ...candle });
-    if (this.candles.length > 1000) {
+    if (this.candles.length > WINDOW) {
       this.candles.shift();
       if (this.tradedCross !== null) this.tradedCross--; // keep the used-crossover index aligned
     }

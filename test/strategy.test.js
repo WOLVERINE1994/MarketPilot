@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Strategy } from "../src/strategy.js";
-import { backtest, stats } from "../src/backtest.js";
+import { backtest, stats, applyDailyRules } from "../src/backtest.js";
 import { readConfig, PRODUCTS } from "../src/config.js";
 import { istToMs } from "../src/time.js";
 
@@ -76,4 +76,51 @@ test("backtest replays the same strategy with intrabar stop-first fills and repo
   assert.equal(opt.trades[0].pnl, Math.round((t.points * 0.5 * 10 - 60) * 100) / 100);
   const st = stats([{ pnl: 100, exitTime: T0 }, { pnl: -50, exitTime: T0 }, { pnl: -50, exitTime: T0 + 86400000 }, { pnl: 200, exitTime: T0 + 86400000 }]);
   assert.deepEqual([st.trades, st.winRate, st.net, st.profitFactor, st.maxDrawdown, st.worstLosingStreak, st.greenDays, st.redDays], [4, 50, 200, 3, 100, 2, 2, 0]);
+});
+
+test("daily rules skip the rest of a day after the loss limit or trade cap", () => {
+  const d1 = istToMs("2026-11-16", "10:00"), d2 = istToMs("2026-11-17", "10:00");
+  const t = (time, pnl) => ({ entryTime: time, exitTime: time + 60000, pnl });
+  const trades = [t(d1, -900), t(d1 + 1e6, -700), t(d1 + 2e6, 3000), t(d2, 100), t(d2 + 1e6, 100), t(d2 + 2e6, 100), t(d2 + 3e6, 100), t(d2 + 4e6, 100)];
+  const { taken, skipped } = applyDailyRules(trades, { dailyLossLimit: 1500, maxTradesPerDay: 4 });
+  assert.equal(taken.length, 6); // day 1: two losses hit -1600, third signal skipped; day 2: capped at 4
+  assert.deepEqual(skipped.map(x => x.pnl), [3000, 100]);
+});
+
+test("breakeven can cover costs (capped at 0.3 R) and the trailing stop only tightens", () => {
+  const s = new Strategy({ ...cfg, breakevenCoverCosts: true, costPoints: 0.2, trailAtr: 1 });
+  for (const c of series()) s.onCandle(c);
+  const p = s.position, atrNow = s.currentAtr();
+  const [be] = s.onPrice(p.entry + p.risk * 1.01, p.time + 60000);
+  assert.equal(be.reason, "Stop moved to entry + costs (breakeven)");
+  assert.ok(Math.abs(s.position.stop - (p.entry + Math.min(0.2, 0.3 * p.risk))) < 1e-9);
+  // Price runs further: the stop trails 1 ATR behind the best price.
+  const best = p.entry + p.risk * 1.6;
+  const trail = s.onPrice(best, p.time + 120000);
+  assert.equal(trail[0].reason, "Trailing stop raised");
+  assert.ok(Math.abs(s.position.stop - (best - atrNow)) < 1e-9);
+  const raised = s.position.stop;
+  assert.deepEqual(s.onPrice(best - 0.1, p.time + 180000), []); // never loosens
+  assert.equal(s.position.stop, raised);
+  const [out] = s.onPrice(raised - 0.01, p.time + 240000);
+  assert.equal(out.reason, "Trailing stop hit"); assert.ok(out.points > 0);
+});
+
+test("pullback entries add a trade in an established trend after a dip to the slow EMA", () => {
+  // Long steady uptrend (no fresh crossover), then a dip to the 21-EMA and a bullish close.
+  const closes = [];
+  let p = 100;
+  for (let i = 0; i < 80; i++) closes.push(p += (i % 4 === 3 ? -0.3 : 0.5));
+  const mk = (c, i, o = c - 0.1, l = c - 0.3) => ({ time: T0 + i * step, open: o, high: c + 0.3, low: l, close: c, volume: 1 });
+  const base = closes.map((c, i) => mk(c, i));
+  const plain = new Strategy({ ...cfg, entryStart: "09:00", entryEnd: "23:00", squareOff: "23:30" });
+  const pull = new Strategy({ ...cfg, entryStart: "09:00", entryEnd: "23:00", squareOff: "23:30", pullbackEntries: true });
+  plain.warm(base); pull.warm(base);
+  const slow = pull.ind.slow.at(-1), fast = pull.ind.fast.at(-1);
+  const dip = mk(slow + 0.2, 80, slow + 0.6, slow - 0.05);    // low touches the slow EMA
+  const resume = mk(fast + 0.8, 81, fast - 0.2, fast - 0.4);  // closes back above the fast EMA
+  assert.equal(plain.onCandle(dip).length + plain.onCandle(resume).length, 0);
+  pull.onCandle(dip);
+  const [entry] = pull.onCandle(resume);
+  assert.equal(entry?.type, "ENTRY"); assert.equal(entry.side, "BUY"); assert.match(entry.reason, /Pullback to EMA 21 in an uptrend/);
 });

@@ -10,7 +10,8 @@ import { istDay } from "./time.js";
  */
 export function backtest(candles1m, { strategy, risk, product, mode = "OPTIONS", delta = 0.5 }) {
   const candles = aggregate(candles1m, strategy.timeframe);
-  const s = new Strategy(strategy);
+  const costPoints = risk.costPerTrade / (product.multiplier * (mode === "OPTIONS" ? delta : 1));
+  const s = new Strategy({ ...strategy, costPoints });
   const trades = [];
   for (const c of candles) {
     for (const ev of s.onCandle(c, { intrabar: true })) {
@@ -21,6 +22,23 @@ export function backtest(candles1m, { strategy, risk, product, mode = "OPTIONS",
     }
   }
   return { trades, stats: stats(trades, candles), candles: candles.length };
+}
+
+/**
+ * Apply your daily money rules the way you would follow them live: once a day's
+ * closed trades have lost DAILY_LOSS_LIMIT, or MAX_TRADES_PER_DAY trades were
+ * taken, the rest of that day's signals are skipped.
+ */
+export function applyDailyRules(trades, { dailyLossLimit, maxTradesPerDay }) {
+  const taken = [], skipped = [];
+  let day = null, pnl = 0, count = 0;
+  for (const t of trades) {
+    const d = istDay(t.entryTime);
+    if (d !== day) { day = d; pnl = 0; count = 0; }
+    if (pnl <= -dailyLossLimit || count >= maxTradesPerDay) { skipped.push(t); continue; }
+    taken.push(t); pnl += t.pnl; count++;
+  }
+  return { taken, skipped };
 }
 
 export function stats(trades, candles = []) {

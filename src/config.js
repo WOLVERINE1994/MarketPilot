@@ -65,6 +65,9 @@ export function readConfig(env = process.env) {
       atrStop: num(env.ATR_STOP, 1.5),
       riskReward: num(env.RISK_REWARD, 2),
       breakevenAtR: num(env.BREAKEVEN_AT_R, 1),
+      breakevenCoverCosts: /^(1|true|yes)$/i.test(env.BREAKEVEN_COVER_COSTS ?? ""),
+      trailAtr: num(env.TRAIL_ATR, 0),
+      pullbackEntries: /^(1|true|yes)$/i.test(env.PULLBACK_ENTRIES ?? ""),
       // MCX commodity session (IST)
       entryStart: time(env.ENTRY_START, "09:15"),
       entryEnd: time(env.ENTRY_END, "22:45"),

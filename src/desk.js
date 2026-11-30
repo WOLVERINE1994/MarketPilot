@@ -43,7 +43,11 @@ export class Desk extends EventEmitter {
       const trade = key === "CRUDEOILM" ? this.config.crudeTrade : "OPTIONS";
       const session = product.kind === "INDEX" ? this.config.indexSession : {};
       const p = { key, product, underlying, uKey: instKey(underlying), optionExpiry, chain, multiplier, trade, notes: [],
-        strategy: new Strategy({ ...this.config.strategy, ...session, tick: underlying.tickSize }), builder: null };
+        strategy: null, builder: null };
+      // Estimated costs expressed in chart points (for "breakeven + costs"): options move ≈ delta × the chart.
+      const delta = trade === "OPTIONS" ? ({ ATM: 0.5, ITM1: 0.6, OTM1: 0.4 }[this.config.optionStrike] ?? 0.5) : 1;
+      const costPoints = multiplier ? this.config.risk.costPerTrade / (multiplier * delta) : 0;
+      p.strategy = new Strategy({ ...this.config.strategy, ...session, tick: underlying.tickSize, costPoints });
       if (product.kind === "COMMODITY" && underlying.lotSize && underlying.lotSize !== product.lot) p.notes.push(`Instrument list lot size is ${underlying.lotSize}, app assumes ${product.lot}; check MCX specs`);
       if (!chain.length) p.notes.push("No option contracts found — showing direction only");
       p.builder = new CandleBuilder(this.config.strategy.timeframe, { onClose: c => this.onCandleClose(p, c) });

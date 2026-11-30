@@ -52,6 +52,9 @@ export function productOverrides(env, key) {
   set("breakevenAtR", n(env[`${key}_BREAKEVEN_AT_R`]));
   set("breakevenCoverCosts", b(env[`${key}_BREAKEVEN_COVER_COSTS`]));
   set("pullbackEntries", b(env[`${key}_PULLBACK_ENTRIES`]));
+  set("orbEntries", b(env[`${key}_ORB_ENTRIES`]));
+  set("orbMinutes", n(env[`${key}_ORB_MINUTES`]));
+  set("orbConfirm", b(env[`${key}_ORB_CONFIRM`]));
   return o;
 }
 
@@ -87,6 +90,10 @@ export function readConfig(env = process.env) {
       breakevenCoverCosts: /^(1|true|yes)$/i.test(env.BREAKEVEN_COVER_COSTS ?? ""),
       trailAtr: num(env.TRAIL_ATR, 0),
       pullbackEntries: /^(1|true|yes)$/i.test(env.PULLBACK_ENTRIES ?? ""),
+      orbEntries: /^(1|true|yes)$/i.test(env.ORB_ENTRIES ?? ""),
+      orbMinutes: num(env.ORB_MINUTES, 15),
+      orbConfirm: /^(1|true|yes)$/i.test(env.ORB_CONFIRM ?? ""),
+      marketOpen: "09:00", // MCX
       // MCX commodity session (IST)
       entryStart: time(env.ENTRY_START, "09:15"),
       entryEnd: time(env.ENTRY_END, "22:45"),
@@ -94,6 +101,7 @@ export function readConfig(env = process.env) {
     },
     // NSE/BSE index session (IST): skip the opening 15 minutes, no new entries in the last 45, square off 15:15.
     indexSession: {
+      marketOpen: "09:15",
       entryStart: time(env.INDEX_ENTRY_START, "09:30"),
       entryEnd: time(env.INDEX_ENTRY_END, "14:45"),
       squareOff: time(env.INDEX_SQUARE_OFF, "15:15"),

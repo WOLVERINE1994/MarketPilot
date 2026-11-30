@@ -97,10 +97,13 @@ const strategy = { ...config.strategy, ...(product.kind === "INDEX" ? config.ind
 const money = n => (n == null ? "—" : `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`);
 
 if (argv.includes("--optimize")) {
-  console.log(`\nTrying ${defaultGrid().length} combinations of settings for ${product.label}… (about a minute)`);
-  const { rows, splitDay, firstDay, lastDay } = optimize(candles, { base: strategy, risk: config.risk, product: { ...product, multiplier: lotSize }, mode, grid: defaultGrid() });
+  console.log(`\nTrying ${defaultGrid().length} combinations of settings for ${product.label}… (1–3 minutes)`);
+  // Worst acceptable dip: 40% of capital (a ₹31k account shouldn't risk falling to ₹18k).
+  const ddLimit = Math.round(config.risk.capital * (Number(opt("max-dip")) || 0.4));
+  console.log(`Only settings whose worst dip stayed under ${money(ddLimit)} (${Math.round((ddLimit / config.risk.capital) * 100)}% of your capital) are recommended.`);
+  const { rows, splitDay, firstDay, lastDay } = optimize(candles, { base: strategy, risk: config.risk, product: { ...product, multiplier: lotSize }, mode, grid: defaultGrid(), maxDrawdown: ddLimit });
   const current = optimize(candles, { base: strategy, risk: config.risk, product: { ...product, multiplier: lotSize }, mode, grid: [{}] }).rows[0];
-  const label = st => `${st.timeframe}m candles, stop ${st.atrStop}×ATR, target ${st.riskReward}R${st.trailAtr ? ", trailing" : ""}`;
+  const label = st => `${st.timeframe}m, stop ${st.atrStop}×ATR, ${st.riskReward >= 10 ? "no target" : `target ${st.riskReward}R`}${st.trailAtr ? `, trail ${st.trailAtr}` : ""}${st.orbEntries ? (st.orbConfirm ? ", +ORB x2" : ", +ORB") : ""}`;
   const line = (name, r) => console.log(`${name.padEnd(44)} ${money(r.learn.net).padStart(9)} ${money(r.check.net).padStart(9)} ${money(r.all.net).padStart(9)} ${String(r.all.trades).padStart(6)} ${String(r.all.winRate ?? "—").padStart(6)} ${money(r.all.maxDrawdown).padStart(9)} ${String(r.all.worstLosingStreak).padStart(6)}`);
   console.log(`\nLearn period ${firstDay} → before ${splitDay} · Check period ${splitDay} → ${lastDay} (the check period was not used to choose)`);
   console.log(`${"Settings".padEnd(44)} ${"Learn".padStart(9)} ${"Check".padStart(9)} ${"Total".padStart(9)} ${"Trades".padStart(6)} ${"Win%".padStart(6)} ${"MaxDD".padStart(9)} ${"Streak".padStart(6)}`);
@@ -108,12 +111,13 @@ if (argv.includes("--optimize")) {
   const good = rows.filter(r => r.qualifies);
   for (const r of good.slice(0, 5)) line(label(r.settings), r);
   if (!good.length) {
-    console.log("\n❌ No combination made money in BOTH periods. This strategy has no reliable edge on " + product.label + " — trade it with your own judgment and keep its signals as a heads-up only.");
+    console.log("\n❌ No combination made money in BOTH periods with an acceptable dip. This strategy has no reliable edge on " + product.label + " — trade it with your own judgment and keep its signals as a heads-up only.");
   } else {
     const best = good[0].settings;
     console.log(`\n✅ Best that made money in both periods: ${label(best)}.`);
     console.log(`To use it for ${product.label} only, add these lines to your .env and restart MarketPilot:`);
-    console.log(`  ${productKey}_TIMEFRAME=${best.timeframe}\n  ${productKey}_ATR_STOP=${best.atrStop}\n  ${productKey}_RISK_REWARD=${best.riskReward}\n  ${productKey}_TRAIL_ATR=${best.trailAtr}\n  ${productKey}_BREAKEVEN_COVER_COSTS=true`);
+    console.log(`  ${productKey}_TIMEFRAME=${best.timeframe}\n  ${productKey}_ATR_STOP=${best.atrStop}\n  ${productKey}_RISK_REWARD=${best.riskReward}\n  ${productKey}_TRAIL_ATR=${best.trailAtr}\n  ${productKey}_ORB_ENTRIES=${best.orbEntries}\n  ${productKey}_ORB_CONFIRM=${best.orbConfirm}\n  ${productKey}_BREAKEVEN_COVER_COSTS=true`);
+    console.log("(+ORB = morning breakout entries, +ORB x2 = with 2-candle confirmation; 'no target' = exit only by the trailing stop)");
     console.log("Option results are estimates (no time decay); real results are usually somewhat lower.");
   }
   console.log("Past results do not guarantee future results.");

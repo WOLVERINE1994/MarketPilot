@@ -119,7 +119,7 @@ test("desk retries past candles in the background when they failed at startup", 
   feed.history = async (...a) => { if (fail) throw new Error("Too many requests"); return real(...a); };
   await desk.start(); desk.stop();
   const p = desk.products.get("CRUDEOILM");
-  assert.equal(p.strategy.ready, false); assert.match(p.notes[0], /retrying every minute/);
+  assert.equal(p.strategy.ready, false); assert.match(p.notes[0], /retrying every 2 minutes/);
   fail = false;
   await desk.retryHistory();
   assert.equal(p.strategy.ready, true); assert.equal(p.historyFailed, false); assert.equal(p.notes.length, 0);

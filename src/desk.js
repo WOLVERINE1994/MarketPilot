@@ -53,7 +53,7 @@ export class Desk extends EventEmitter {
       p.builder = new CandleBuilder(this.config.strategy.timeframe, { onClose: c => this.onCandleClose(p, c) });
       const to = this.now(), from = to - 7 * 86400000;
       let history = [];
-      try { history = await this.feed.history(underlying, from, to); } catch (e) { p.historyFailed = true; p.notes.push(`Could not load past candles yet (${e.message}); retrying every minute`); }
+      try { history = await this.feed.history(underlying, from, to); } catch (e) { p.historyFailed = true; p.notes.push(`Could not load past candles yet (${e.message}); retrying every 2 minutes`); }
       p.builder.seed(aggregate(history, this.config.strategy.timeframe), to);
       p.strategy.warm(p.builder.closed);
       // Restore an open paper trade after a restart so its stop/target keep being watched.
@@ -100,7 +100,7 @@ export class Desk extends EventEmitter {
   housekeeping() {
     const now = this.now();
     for (const p of this.products.values()) p.builder.flush(now);
-    if (!this.lastHistoryRetry || now - this.lastHistoryRetry > 60000) { this.lastHistoryRetry = now; this.retryHistory(); }
+    if (!this.lastHistoryRetry || now - this.lastHistoryRetry > 120000) { this.lastHistoryRetry = now; this.retryHistory(); }
     if (!this.lastOptionRefresh || now - this.lastOptionRefresh > 60000) {
       this.lastOptionRefresh = now;
       for (const p of this.products.values()) this.resubscribeOptions(p, this.price(p));

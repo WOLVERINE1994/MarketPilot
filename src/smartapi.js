@@ -25,7 +25,7 @@ function detectIdentity() {
  * historical candles. Market data only — there is deliberately no order API.
  */
 export class SmartApiClient {
-  constructor(angel, { dataDir, fetchImpl = globalThis.fetch, askTotp, backoffMs = 1500, historyGapMs = 1100 } = {}) {
+  constructor(angel, { dataDir, fetchImpl = globalThis.fetch, askTotp, backoffMs = 3000, historyGapMs = 3000 } = {}) {
     this.cfg = angel;
     // Angel One rate-limits SmartAPI (historical candles allow only a few calls per second).
     this.backoffMs = backoffMs; this.historyGapMs = historyGapMs; this.historyGate = Promise.resolve();

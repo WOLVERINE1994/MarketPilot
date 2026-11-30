@@ -14,6 +14,8 @@ import { aggregate } from "./candles.js";
 //   npm run backtest -- --product SILVERM --csv my-1min-data.csv
 //   npm run backtest -- --product SENSEX --csv sensex.csv --lot 20
 //   npm run backtest -- --product NIFTY --days 120 --timeframe 15 --atr-stop 1.2 --rr 2.5   (compare settings)
+//   npm run backtest -- --product NIFTY --days 120 --compare   (breakeven+costs / trailing / pullback, side by side)
+//   flags: --cover-costs  --trail 1  --pullback
 // CSV columns: time,open,high,low,close[,volume]  (time as ISO or "YYYY-MM-DD HH:MM" IST)
 const argv = process.argv.slice(2);
 const opt = name => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
@@ -70,6 +72,9 @@ const overrides = {};
 if (opt("timeframe")) overrides.timeframe = Math.max(1, Math.round(Number(opt("timeframe"))));
 if (opt("atr-stop")) overrides.atrStop = Number(opt("atr-stop"));
 if (opt("rr")) overrides.riskReward = Number(opt("rr"));
+if (opt("trail")) overrides.trailAtr = Number(opt("trail"));
+if (argv.includes("--cover-costs")) overrides.breakevenCoverCosts = true;
+if (argv.includes("--pullback")) overrides.pullbackEntries = true;
 const strategy = { ...config.strategy, ...(product.kind === "INDEX" ? config.indexSession : {}), ...overrides };
 const { trades, stats } = backtest(candles, { strategy, risk: config.risk, product: { ...product, multiplier: lotSize }, mode });
 const { taken, skipped } = applyDailyRules(trades, config.risk);
@@ -86,6 +91,26 @@ console.log(`\n=== Backtest: ${product.label} · ${mode} · lot ${lotSize} · ${
 block("Every signal", stats);
 block(`Following your daily rules (stop after -₹${config.risk.dailyLossLimit} or ${config.risk.maxTradesPerDay} trades a day; ${skipped.length} signals skipped)`, ruled);
 if (mode === "OPTIONS") console.log("Note: option results are estimated from futures moves × delta 0.5 and ignore time decay — expect real results to be somewhat worse.");
+if (argv.includes("--compare")) {
+  // Same data, same daily rules: switch each improvement on, one at a time and all together.
+  const base = { ...strategy, breakevenCoverCosts: false, trailAtr: 0, pullbackEntries: false };
+  const variants = [
+    ["Current settings", base],
+    ["+ breakeven covers costs", { ...base, breakevenCoverCosts: true }],
+    ["+ trailing stop 1×ATR", { ...base, breakevenCoverCosts: true, trailAtr: 1 }],
+    ["+ pullback entries", { ...base, pullbackEntries: true }],
+    ["All three", { ...base, breakevenCoverCosts: true, trailAtr: 1, pullbackEntries: true }],
+  ];
+  console.log("\n=== Compare (following your daily rules) ===");
+  console.log("Setting                     Trades  Win%   Net        PF    MaxDD      Worst streak");
+  for (const [name, st] of variants) {
+    const r = backtest(candles, { strategy: st, risk: config.risk, product: { ...product, multiplier: lotSize }, mode });
+    const x = summarize(applyDailyRules(r.trades, config.risk).taken, []);
+    console.log(`${name.padEnd(28)}${String(x.trades).padStart(6)}  ${String(x.winRate ?? "—").padStart(5)}  ${money(x.net).padStart(9)}  ${String(x.profitFactor ?? "—").padStart(5)}  ${money(x.maxDrawdown).padStart(9)}  ${String(x.worstLosingStreak).padStart(6)}`);
+  }
+  console.log("Pick a change only if it improves Net AND doesn't worsen MaxDD much. Then set it in .env:");
+  console.log("  BREAKEVEN_COVER_COSTS=true   TRAIL_ATR=1   PULLBACK_ENTRIES=true");
+}
 console.log("Past results do not guarantee future results.\n");
 mkdirSync(config.dataDir, { recursive: true });
 const out = path.join(config.dataDir, `backtest-${productKey}.csv`);

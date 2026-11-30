@@ -9,8 +9,14 @@ import { hhmmToMinutes, istDay, istMinutes } from "./time.js";
  *       and RSI is between 50 and 75.
  *  SELL mirror image (RSI between 25 and 50).
  *  Stop = entry ∓ ATR_STOP × ATR, target = entry ± RISK_REWARD × stop distance.
- *  Stop moves to entry once price has gone BREAKEVEN_AT_R × risk in favour.
+ *  Stop moves to entry once price has gone BREAKEVEN_AT_R × risk in favour
+ *  (to entry + estimated costs with BREAKEVEN_COVER_COSTS, capped at 0.3 R).
  *  Exit on stop, target, opposite crossover, or the square-off time.
+ *
+ * Optional, off by default (compare them with `backtest --compare` first):
+ *  TRAIL_ATR=k        after the breakeven move, trail the stop k × ATR behind the best price.
+ *  PULLBACK_ENTRIES   in an established trend, also enter when price dips to the
+ *                     slow EMA and the candle closes back beyond the fast EMA.
  *
  * The same class drives live signals and the backtester, so backtest numbers
  * describe exactly what the live desk would have said.
@@ -22,6 +28,7 @@ export class Strategy {
     this.candles = [];
     this.position = null;
     this.tradedCross = null; // index of the crossover already used for an entry
+    this.lastExitIndex = -Infinity; // candle index of the last exit (pullback cool-down)
     this.ind = null;
   }
 
@@ -59,30 +66,53 @@ export class Strategy {
   exit(price, time, reason) {
     const p = this.position;
     this.position = null;
+    this.lastExitIndex = this.candles.length - 1;
     const points = (price - p.entry) * (p.side === "BUY" ? 1 : -1);
     return { type: "EXIT", side: p.side, entry: p.entry, entryTime: p.time, price, time, reason, points, initialRisk: p.risk };
   }
 
-  /** Check stop/target/breakeven against a price range. Used for live ticks and backtest candles. */
+  /** Current ATR (for trailing). */
+  currentAtr() { return this.ind?.atr?.at(-1) ?? null; }
+
+  /** Check stop/target/breakeven/trailing against a price range. Used for live ticks and backtest candles. */
   checkLevels(low, high, open, time) {
     const p = this.position;
     if (!p) return [];
-    const long = p.side === "BUY";
+    const long = p.side === "BUY", sign = long ? 1 : -1;
     // Stop first (conservative when both are touched in the same candle).
     if (long ? low <= p.stop : high >= p.stop) {
       const fill = open !== undefined && (long ? open < p.stop : open > p.stop) ? open : p.stop; // gap through stop
-      return [this.exit(fill, time, p.stop === p.entry ? "Breakeven stop hit" : "Stop-loss hit")];
+      const reason = p.trailing ? "Trailing stop hit" : p.protected ? "Breakeven stop hit" : "Stop-loss hit";
+      return [this.exit(fill, time, reason)];
     }
     if (long ? high >= p.target : low <= p.target) {
       const fill = open !== undefined && (long ? open > p.target : open < p.target) ? open : p.target;
       return [this.exit(fill, time, "Target hit")];
     }
-    if (this.cfg.breakevenAtR > 0 && p.stop !== p.entry) {
-      const trigger = p.entry + (long ? 1 : -1) * p.risk * this.cfg.breakevenAtR;
-      if (long ? high >= trigger : low <= trigger) { p.stop = p.entry; return [{ type: "TRAIL", side: p.side, stop: p.stop, time, reason: "Stop moved to entry (breakeven)" }]; }
+    const events = [];
+    p.best = long ? Math.max(p.best ?? p.entry, high) : Math.min(p.best ?? p.entry, low);
+    if (this.cfg.breakevenAtR > 0 && !p.protected) {
+      const trigger = p.entry + sign * p.risk * this.cfg.breakevenAtR;
+      if (long ? high >= trigger : low <= trigger) {
+        const buffer = this.cfg.breakevenCoverCosts ? Math.min(this.cfg.costPoints || 0, 0.3 * p.risk) : 0;
+        p.stop = this.roundTick(p.entry + sign * buffer);
+        p.protected = true;
+        events.push({ type: "TRAIL", side: p.side, stop: p.stop, time, reason: buffer > 0 ? "Stop moved to entry + costs (breakeven)" : "Stop moved to entry (breakeven)" });
+      }
     }
-    return [];
+    const atrNow = this.currentAtr();
+    if (this.cfg.trailAtr > 0 && p.protected && atrNow > 0) {
+      const trail = this.roundTick(p.best - sign * this.cfg.trailAtr * atrNow);
+      // Only tighten, and only notify when the stop moves by at least a quarter ATR.
+      if ((long ? trail > p.stop : trail < p.stop) && Math.abs(trail - p.stop) >= 0.25 * atrNow) {
+        p.stop = trail; p.trailing = true;
+        events.push({ type: "TRAIL", side: p.side, stop: p.stop, time, reason: "Trailing stop raised" + (long ? "" : " (lowered)") });
+      }
+    }
+    return events;
   }
+
+  roundTick(v) { const tick = this.cfg.tick || 0; return tick > 0 ? Math.round(v / tick) * tick : v; }
 
   /** Live tick. */
   onPrice(price, time) {
@@ -117,23 +147,33 @@ export class Strategy {
       return events;
     }
 
-    const cross = this.lastCross();
-    if (!cross || i - cross.index > 2 || this.tradedCross === cross.index) return events;
     if (!this.inWindow(closeTime) || !(a[i] > 0)) return events;
     // Chop filter: the trend EMA must slope the same way and price must be clearly beyond it.
     const slope = trend[i] - trend[i - 5], clear = 0.25 * a[i];
-    const long = cross.dir === "UP" && price > trend[i] + clear && slope > 0 && r[i] > 50 && r[i] < 75;
-    const short = cross.dir === "DOWN" && price < trend[i] - clear && slope < 0 && r[i] < 50 && r[i] > 25;
-    if (!long && !short) return events;
-    const side = long ? "BUY" : "SELL", sign = long ? 1 : -1;
-    const tick = this.cfg.tick || 0;
-    const roundTick = v => (tick > 0 ? Math.round(v / tick) * tick : v);
-    const stop = roundTick(price - sign * this.cfg.atrStop * a[i]), risk = Math.abs(price - stop);
+    const cross = this.lastCross();
+    let side = null, why = "";
+    if (cross && i - cross.index <= 2 && this.tradedCross !== cross.index) {
+      const long = cross.dir === "UP" && price > trend[i] + clear && slope > 0 && r[i] > 50 && r[i] < 75;
+      const short = cross.dir === "DOWN" && price < trend[i] - clear && slope < 0 && r[i] < 50 && r[i] > 25;
+      if (long || short) {
+        side = long ? "BUY" : "SELL"; this.tradedCross = cross.index;
+        why = `EMA ${this.cfg.emaFast} crossed ${long ? "above" : "below"} EMA ${this.cfg.emaSlow}; price ${long ? "above" : "below"} EMA ${this.cfg.emaTrend}`;
+      }
+    }
+    if (!side && this.cfg.pullbackEntries && i - this.lastExitIndex > 2) {
+      // Established trend + dip to the slow EMA + candle closing back beyond the fast EMA.
+      const prev = this.candles[i - 1], near = 0.1 * a[i];
+      const up = fast[i] > slow[i] && slow[i] > trend[i] && slope > 0 && prev.low <= slow[i - 1] + near && price > fast[i] && price > candle.open && r[i] > 45 && r[i] < 70;
+      const down = fast[i] < slow[i] && slow[i] < trend[i] && slope < 0 && prev.high >= slow[i - 1] - near && price < fast[i] && price < candle.open && r[i] < 55 && r[i] > 30;
+      if (up || down) { side = up ? "BUY" : "SELL"; why = `Pullback to EMA ${this.cfg.emaSlow} in ${up ? "an uptrend" : "a downtrend"}, resumed`; }
+    }
+    if (!side) return events;
+    const sign = side === "BUY" ? 1 : -1;
+    const stop = this.roundTick(price - sign * this.cfg.atrStop * a[i]), risk = Math.abs(price - stop);
     if (!(risk > 0)) return events;
-    this.position = { side, entry: price, stop, target: roundTick(price + sign * risk * this.cfg.riskReward), risk, time: closeTime };
-    this.tradedCross = cross.index;
+    this.position = { side, entry: price, stop, target: this.roundTick(price + sign * risk * this.cfg.riskReward), risk, time: closeTime };
     events.push({ type: "ENTRY", side, price, stop: this.position.stop, target: this.position.target, risk, time: closeTime,
-      reason: `EMA ${this.cfg.emaFast} crossed ${long ? "above" : "below"} EMA ${this.cfg.emaSlow}; price ${long ? "above" : "below"} EMA ${this.cfg.emaTrend}; RSI ${r[i].toFixed(1)}; ATR ${a[i].toFixed(2)}` });
+      reason: `${why}; RSI ${r[i].toFixed(1)}; ATR ${a[i].toFixed(2)}` });
     return events;
   }
 
@@ -145,8 +185,8 @@ export class Strategy {
     const t = up ? "UPTREND" : down ? "DOWNTREND" : "SIDEWAYS";
     let note;
     if (this.position) note = `In ${this.position.side === "BUY" ? "long" : "short"} trade — watching stop and target`;
-    else if (up) note = r[i] >= 75 ? "Uptrend but overbought (RSI ≥ 75) — no fresh buy" : "Uptrend — waiting for a fresh EMA crossover to buy";
-    else if (down) note = r[i] <= 25 ? "Downtrend but oversold (RSI ≤ 25) — no fresh sell" : "Downtrend — waiting for a fresh EMA crossover to sell";
+    else if (up) note = r[i] >= 75 ? "Uptrend but overbought (RSI ≥ 75) — no fresh buy" : `Uptrend — waiting for a fresh EMA crossover${this.cfg.pullbackEntries ? " or a pullback" : ""} to buy`;
+    else if (down) note = r[i] <= 25 ? "Downtrend but oversold (RSI ≤ 25) — no fresh sell" : `Downtrend — waiting for a fresh EMA crossover${this.cfg.pullbackEntries ? " or a pullback" : ""} to sell`;
     else note = "No clear trend — waiting";
     return { ready: true, trend: t, note, emaFast: fast[i], emaSlow: slow[i], emaTrend: trend[i], rsi: r[i], atr: a[i], price };
   }

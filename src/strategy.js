@@ -19,6 +19,10 @@ const WINDOW = 300; // candles kept for indicators (EMA 50 is fully settled well
  *  TRAIL_ATR=k        after the breakeven move, trail the stop k × ATR behind the best price.
  *  PULLBACK_ENTRIES   in an established trend, also enter when price dips to the
  *                     slow EMA and the candle closes back beyond the fast EMA.
+ *  ORB_ENTRIES        opening-range breakout: after the first ORB_MINUTES of the
+ *                     session, enter once per direction per day when a candle closes
+ *                     beyond that range (with the fast EMA agreeing). Built for
+ *                     strong trend days that start right at the open.
  *
  * The same class drives live signals and the backtester, so backtest numbers
  * describe exactly what the live desk would have said.
@@ -31,6 +35,7 @@ export class Strategy {
     this.position = null;
     this.tradedCross = null; // index of the crossover already used for an entry
     this.lastExitIndex = -Infinity; // candle index of the last exit (pullback cool-down)
+    this.orb = null; // today's opening range { day, high, low, complete, longDone, shortDone }
     this.ind = null;
   }
 
@@ -138,6 +143,7 @@ export class Strategy {
       if (this.tradedCross !== null) this.tradedCross--; // keep the used-crossover index aligned
     }
     this.compute();
+    this.trackOpeningRange(candle);
     if (!this.ready) return events;
     const i = this.candles.length - 1, { fast, slow, trend, rsi: r, atr: a } = this.ind, price = candle.close;
 
@@ -169,6 +175,15 @@ export class Strategy {
       const down = fast[i] < slow[i] && slow[i] < trend[i] && slope < 0 && prev.high >= slow[i - 1] - near && price < fast[i] && price < candle.open && r[i] < 55 && r[i] > 30;
       if (up || down) { side = up ? "BUY" : "SELL"; why = `Pullback to EMA ${this.cfg.emaSlow} in ${up ? "an uptrend" : "a downtrend"}, resumed`; }
     }
+    const o = this.orb;
+    if (!side && this.cfg.orbEntries && o?.complete && o.day === istDay(candle.time)) {
+      const margin = 0.1 * a[i];
+      if (!o.longDone && price > o.high + margin && fast[i] > slow[i] && candle.close > candle.open) {
+        side = "BUY"; o.longDone = true; why = `Broke above the opening range (${o.high.toFixed(2)}) — strong-day breakout`;
+      } else if (!o.shortDone && price < o.low - margin && fast[i] < slow[i] && candle.close < candle.open) {
+        side = "SELL"; o.shortDone = true; why = `Broke below the opening range (${o.low.toFixed(2)}) — strong-day breakdown`;
+      }
+    }
     if (!side) return events;
     const sign = side === "BUY" ? 1 : -1;
     const stop = this.roundTick(price - sign * this.cfg.atrStop * a[i]), risk = Math.abs(price - stop);
@@ -179,6 +194,16 @@ export class Strategy {
     return events;
   }
 
+  /** Build today's opening range from the candles of the first ORB_MINUTES after the market opens. */
+  trackOpeningRange(candle) {
+    if (!this.cfg.orbEntries) return;
+    const day = istDay(candle.time), open = hhmmToMinutes(this.cfg.marketOpen || "09:15"), end = open + (this.cfg.orbMinutes || 15);
+    if (!this.orb || this.orb.day !== day) this.orb = { day, high: -Infinity, low: Infinity, complete: false, longDone: false, shortDone: false };
+    const start = istMinutes(candle.time), finish = start + this.cfg.timeframe;
+    if (start >= open && start < end) { this.orb.high = Math.max(this.orb.high, candle.high); this.orb.low = Math.min(this.orb.low, candle.low); }
+    if (finish >= end && this.orb.high > -Infinity) this.orb.complete = true;
+  }
+
   /** Human-readable view of the current setup for the dashboard. */
   status() {
     if (!this.ind || !this.ready) return { ready: false, trend: "WARMING UP", note: `Loading history: ${this.candles.length}/${this.warmupNeeded} candles` };
@@ -186,7 +211,7 @@ export class Strategy {
     const up = fast[i] > slow[i] && price > trend[i], down = fast[i] < slow[i] && price < trend[i];
     const t = up ? "UPTREND" : down ? "DOWNTREND" : "SIDEWAYS";
     let note;
-    if (this.position) note = `In ${this.position.side === "BUY" ? "long" : "short"} trade — watching stop and target`;
+    if (this.position) note = `In ${this.position.side === "BUY" ? "long" : "short"} trade — watching ${this.cfg.riskReward >= 10 ? "the trailing stop" : "stop and target"}`;
     else if (up) note = r[i] >= 75 ? "Uptrend but overbought (RSI ≥ 75) — no fresh buy" : `Uptrend — waiting for a fresh EMA crossover${this.cfg.pullbackEntries ? " or a pullback" : ""} to buy`;
     else if (down) note = r[i] <= 25 ? "Downtrend but oversold (RSI ≤ 25) — no fresh sell" : `Downtrend — waiting for a fresh EMA crossover${this.cfg.pullbackEntries ? " or a pullback" : ""} to sell`;
     else note = "No clear trend — waiting";

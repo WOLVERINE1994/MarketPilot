@@ -69,10 +69,11 @@ export function stats(trades, candles = []) {
 /**
  * Try a grid of settings on the same candles. Trades are split by date into a
  * "learn" period (first ~70% of days) and a "check" period (the rest), with
- * your daily rules applied. A setting only qualifies if it made money in both,
- * which guards against picking something that was just lucky.
+ * your daily rules applied. A setting only qualifies if it made money in both
+ * (which guards against picking something that was just lucky) and its worst
+ * dip stays within `maxDrawdown` rupees.
  */
-export function optimize(candles1m, { base, risk, product, mode, grid, learnFraction = 0.7 }) {
+export function optimize(candles1m, { base, risk, product, mode, grid, learnFraction = 0.7, maxDrawdown = Infinity }) {
   const days = [...new Set(candles1m.map(c => istDay(c.time)))].sort();
   const splitDay = days[Math.floor(days.length * learnFraction)] ?? days.at(-1);
   const rows = [];
@@ -83,7 +84,8 @@ export function optimize(candles1m, { base, risk, product, mode, grid, learnFrac
     const learn = stats(taken.filter(t => istDay(t.entryTime) < splitDay));
     const check = stats(taken.filter(t => istDay(t.entryTime) >= splitDay));
     const all = stats(taken);
-    rows.push({ settings, learn, check, all, qualifies: learn.net > 0 && check.net > 0 && learn.trades >= 15 && check.trades >= 5 });
+    // Must make money in both periods AND keep the worst dip within what the account can take.
+    rows.push({ settings, learn, check, all, qualifies: learn.net > 0 && check.net > 0 && learn.trades >= 15 && check.trades >= 5 && all.maxDrawdown <= maxDrawdown });
   }
   rows.sort((a, b) => (b.qualifies - a.qualifies) || (b.all.net - a.all.net));
   return { rows, splitDay, firstDay: days[0], lastDay: days.at(-1) };
@@ -91,8 +93,10 @@ export function optimize(candles1m, { base, risk, product, mode, grid, learnFrac
 
 export function defaultGrid() {
   const grid = [];
-  for (const timeframe of [3, 5, 10, 15]) for (const atrStop of [1, 1.5, 2]) for (const riskReward of [1.5, 2, 3]) for (const trailAtr of [0, 1]) {
-    grid.push({ timeframe, atrStop, riskReward, trailAtr, breakevenCoverCosts: true, pullbackEntries: false });
+  for (const timeframe of [3, 5, 10, 15]) for (const atrStop of [1, 1.5, 2]) for (const orbEntries of [false, true]) {
+    // Fixed targets (with and without trailing) plus "no target, let it run with a trailing stop".
+    for (const riskReward of [1.5, 2, 3]) for (const trailAtr of [0, 1]) grid.push({ timeframe, atrStop, riskReward, trailAtr, orbEntries, breakevenCoverCosts: true, pullbackEntries: false });
+    for (const trailAtr of [1, 1.5]) grid.push({ timeframe, atrStop, riskReward: 20, trailAtr, orbEntries, breakevenCoverCosts: true, pullbackEntries: false });
   }
   return grid;
 }

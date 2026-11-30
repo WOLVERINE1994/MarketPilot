@@ -25,8 +25,10 @@ function detectIdentity() {
  * historical candles. Market data only — there is deliberately no order API.
  */
 export class SmartApiClient {
-  constructor(angel, { dataDir, fetchImpl = globalThis.fetch, askTotp } = {}) {
+  constructor(angel, { dataDir, fetchImpl = globalThis.fetch, askTotp, backoffMs = 1500, historyGapMs = 1100 } = {}) {
     this.cfg = angel;
+    // Angel One rate-limits SmartAPI (historical candles allow only a few calls per second).
+    this.backoffMs = backoffMs; this.historyGapMs = historyGapMs; this.historyGate = Promise.resolve();
     this.dataDir = dataDir;
     this.fetch = fetchImpl;
     this.askTotp = askTotp; // async () => "123456" when no TOTP secret is configured
@@ -69,12 +71,18 @@ export class SmartApiClient {
     return this.session;
   }
 
-  async post(urlPath, payload, { retry = true, timeout = 15000 } = {}) {
+  async post(urlPath, payload, { retry = true, timeout = 15000, attempt = 0 } = {}) {
     await this.ensureSession();
     const res = await this.fetch(`${BASE}${urlPath}`, { method: "POST", headers: this.headers(), body: JSON.stringify(payload), signal: AbortSignal.timeout(timeout) });
     const body = await res.json().catch(() => null);
     const expired = res.status === 401 || ["AG8001", "AG8002", "AG8003"].includes(body?.errorcode);
-    if (expired && retry) { this.session = null; return this.post(urlPath, payload, { retry: false, timeout }); }
+    if (expired && retry) { this.session = null; return this.post(urlPath, payload, { retry: false, timeout, attempt }); }
+    // "Too many requests" (429) or "Access denied because of exceeding access rate" (403): wait and retry.
+    const limited = res.status === 429 || res.status === 403 || /too many|access rate|rate limit/i.test(body?.message ?? "");
+    if (limited && attempt < 4) {
+      await new Promise(r => setTimeout(r, this.backoffMs * 2 ** attempt));
+      return this.post(urlPath, payload, { retry, timeout, attempt: attempt + 1 });
+    }
     if (!res.ok || !body || body.status === false) throw new SmartApiError(`SmartAPI ${urlPath} failed: ${body?.message || res.status}`, body?.errorcode);
     return body.data;
   }
@@ -112,6 +120,14 @@ export class SmartApiClient {
     return out;
   }
 
+  /** Space historical-candle calls at least `historyGapMs` apart, even when several are requested at once. */
+  waitForHistorySlot() {
+    const slot = this.historyGate.then(() => new Promise(r => setTimeout(r, this.historyGapMs)));
+    const ready = this.historyGate;
+    this.historyGate = slot;
+    return ready;
+  }
+
   /**
    * Historical 1-minute candles. SmartAPI allows about 30 days of ONE_MINUTE
    * data per request, so longer ranges are fetched in chunks.
@@ -120,11 +136,11 @@ export class SmartApiClient {
     const chunk = 25 * 86400000, result = [];
     for (let start = fromMs; start < toMs; start += chunk) {
       const end = Math.min(toMs, start + chunk);
+      await this.waitForHistorySlot();
       const data = await this.post("/rest/secure/angelbroking/historical/v1/getCandleData", {
         exchange: inst.exch, symboltoken: inst.token, interval, fromdate: smartApiDate(start), todate: smartApiDate(end),
       }, { timeout: 30000 });
       for (const [t, o, h, l, c, v] of data ?? []) result.push({ time: Date.parse(t), open: +o, high: +h, low: +l, close: +c, volume: +v || 0 });
-      if (toMs - fromMs > chunk) await new Promise(r => setTimeout(r, 400)); // stay under rate limits
     }
     const seen = new Set();
     return result.filter(c => Number.isFinite(c.time) && !seen.has(c.time) && seen.add(c.time)).sort((a, b) => a.time - b.time);

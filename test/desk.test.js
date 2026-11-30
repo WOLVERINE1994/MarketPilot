@@ -112,6 +112,19 @@ test("index desk: Nifty signal buys an NFO CE, sizes P&L by the 65 lot and squar
   assert.equal(desk.snapshot().products[0].session.squareOff, "22:30");
 });
 
+test("desk retries past candles in the background when they failed at startup", async () => {
+  const { desk, feed } = setup();
+  const real = feed.history.bind(feed);
+  let fail = true;
+  feed.history = async (...a) => { if (fail) throw new Error("Too many requests"); return real(...a); };
+  await desk.start(); desk.stop();
+  const p = desk.products.get("CRUDEOILM");
+  assert.equal(p.strategy.ready, false); assert.match(p.notes[0], /retrying every minute/);
+  fail = false;
+  await desk.retryHistory();
+  assert.equal(p.strategy.ready, true); assert.equal(p.historyFailed, false); assert.equal(p.notes.length, 0);
+});
+
 test("futures mode for crude produces a futures plan and futures P&L", async () => {
   const { desk, feed, price, entryIndex } = setup({ CRUDE_TRADE: "FUTURES" });
   await desk.start(); desk.stop();
@@ -198,6 +211,23 @@ test("SmartAPI client logs in with TOTP, re-logs in on an expired token and pars
   assert.deepEqual([hist.body.fromdate, hist.body.todate, hist.body.exchange, hist.body.symboltoken], ["2026-11-16 09:00", "2026-11-16 10:00", "NSE", "99926000"]);
   const noCreds = new SmartApiClient({ apiKey: "", clientCode: "", pin: "" }, { fetchImpl, dataDir: tmpdir() });
   await assert.rejects(noCreds.login(), /credentials missing/);
+});
+
+test("SmartAPI client waits and retries when Angel One rate-limits history, and spaces history calls", async () => {
+  const times = [];
+  let limitedLeft = 2;
+  const fetchImpl = async (url) => {
+    const json = (data, status = 200) => ({ ok: status === 200, status, json: async () => data });
+    if (url.includes("loginByPassword")) return json({ status: true, data: { jwtToken: "jwt", feedToken: "f" } });
+    times.push(Date.now());
+    if (limitedLeft-- > 0) return limitedLeft % 2 ? json({ message: "Too many requests" }, 429) : { ok: false, status: 403, json: async () => { throw new Error("html"); } };
+    return json({ status: true, data: [["2026-11-30T09:15:00+05:30", 1, 2, 0.5, 1.5, 10]] });
+  };
+  const client = new SmartApiClient({ apiKey: "k", clientCode: "C", pin: "1", totpSecret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" }, { fetchImpl, dataDir: tmpdir(), backoffMs: 5, historyGapMs: 60 });
+  const from = istToMs("2026-11-30", "09:00"), to = istToMs("2026-11-30", "10:00");
+  const [a, b] = await Promise.all([client.candles({ exch: "NSE", token: "1" }, from, to), client.candles({ exch: "BSE", token: "2" }, from, to)]);
+  assert.equal(a.length, 1); assert.equal(b.length, 1); // 429 and 403 were retried, not fatal
+  assert.ok(times.at(-1) - times[0] >= 55, "second history call waited for its slot");
 });
 
 test("demo feed produces a working desk with option premiums for every product", async () => {

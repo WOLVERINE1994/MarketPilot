@@ -49,7 +49,7 @@ export class Desk extends EventEmitter {
       p.builder = new CandleBuilder(this.config.strategy.timeframe, { onClose: c => this.onCandleClose(p, c) });
       const to = this.now(), from = to - 7 * 86400000;
       let history = [];
-      try { history = await this.feed.history(underlying, from, to); } catch (e) { p.notes.push(`Could not load past candles (${e.message}); building from live ticks`); }
+      try { history = await this.feed.history(underlying, from, to); } catch (e) { p.historyFailed = true; p.notes.push(`Could not load past candles yet (${e.message}); retrying every minute`); }
       p.builder.seed(aggregate(history, this.config.strategy.timeframe), to);
       p.strategy.warm(p.builder.closed);
       // Restore an open paper trade after a restart so its stop/target keep being watched.
@@ -74,9 +74,29 @@ export class Desk extends EventEmitter {
     this.feed.subscribe(keys);
   }
 
+  /** If past candles failed to load at startup, keep trying (one product at a time) until they do. */
+  async retryHistory() {
+    const p = [...this.products.values()].find(x => x.historyFailed);
+    if (!p || this.historyRetrying) return;
+    this.historyRetrying = true;
+    try {
+      const to = this.now();
+      const history = await this.feed.history(p.underlying, to - 7 * 86400000, to);
+      if (history.length) {
+        p.builder.seed(aggregate(history, this.config.strategy.timeframe), to);
+        if (!p.strategy.position) p.strategy.warm(p.builder.closed);
+        p.historyFailed = false;
+        p.notes = p.notes.filter(n => !n.startsWith("Could not load past candles"));
+        this.emit("update");
+      }
+    } catch { /* try again next minute */ }
+    finally { this.historyRetrying = false; }
+  }
+
   housekeeping() {
     const now = this.now();
     for (const p of this.products.values()) p.builder.flush(now);
+    if (!this.lastHistoryRetry || now - this.lastHistoryRetry > 60000) { this.lastHistoryRetry = now; this.retryHistory(); }
     if (!this.lastOptionRefresh || now - this.lastOptionRefresh > 60000) {
       this.lastOptionRefresh = now;
       for (const p of this.products.values()) this.resubscribeOptions(p, this.price(p));

@@ -41,6 +41,10 @@ Leave the window open during market hours. At startup MarketPilot loads the last
 - Click **🔕 Off** on the dashboard to turn on sound and pop-up alerts in that browser.
 - Paper results are saved in `data/journal.jsonl`. Download them from the dashboard as CSV.
 
+## 3a. Windows laptop that stays on
+
+See **[WINDOWS.md](WINDOWS.md)**. Double-click `start-marketpilot.bat` to run it, with automatic restarts. Tailscale lets you use the dashboard from your phone, at no monthly cost.
+
 ## 3b. No laptop? Run it on a cloud server and use it as a phone app
 
 See **[DEPLOY.md](DEPLOY.md)**. One command installs MarketPilot on a small cloud server, where it runs 24×7 and logs in by itself every morning. You get Telegram alerts plus the dashboard as an installable phone app (home-screen icon, password sign-in, private HTTPS through Tailscale).

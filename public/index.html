@@ -49,6 +49,10 @@
   .panel h3 { margin:0 0 8px; font-size:15px; display:flex; gap:8px; align-items:center; } .panel h3 a { margin-left:auto; font-size:12px; color:var(--blue); font-weight:500; }
   table { width:100%; border-collapse:collapse; font-size:13px; } th, td { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); } th { color:var(--muted); font-weight:500; font-size:12px; }
   td.r, th.r { text-align:right; }
+  .tabs { margin-left:auto; display:flex; gap:6px; } .tabs button.on { background:var(--blue); border-color:var(--blue); color:#fff; }
+  .daysum { display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13px; color:var(--muted); margin:2px 0 8px; } .daysum b { color:var(--text); }
+  tr.day { cursor:pointer; } tr.day:hover td { background:#1c2129; } tr.day.sel td { background:#1d2a44; }
+  .csv { display:inline-block; margin-top:8px; font-size:12.5px; color:var(--blue); }
   .empty { color:var(--muted); font-size:13px; padding:6px 0; }
   .notice { background:var(--amber-soft); color:#e3b341; border-radius:10px; padding:9px 12px; font-size:13px; }
   .demo { background:#1d2a44; color:#9cc0ff; }
@@ -76,7 +80,10 @@
   <nav class="watch" id="watch"></nav>
   <section class="grid" id="products"></section>
   <section class="panel"><h3>Signals</h3><div id="signals"></div></section>
-  <section class="panel"><h3>Paper results <a href="/api/trades.csv">Download CSV</a></h3><div id="closed"></div></section>
+  <section class="panel">
+    <h3>Paper results <span class="tabs"><button id="tab-today" class="on">Today</button><button id="tab-history">History</button></span></h3>
+    <div id="closed"></div>
+  </section>
 </main>
 <footer><a href="/logout" style="color:var(--muted)">Sign out</a><br><br>Signals and paper tracking only — orders are placed by you in the Angel One app. Estimated option levels assume delta ≈ 0.5. Past or paper results do not guarantee future profit.</footer>
 <script>
@@ -162,7 +169,7 @@ function render(s) {
   }).join("");
   $("products").innerHTML = s.products.map(p => productCard(p, s.config)).join("") || '<div class="empty">Loading instruments…</div>';
   $("signals").innerHTML = s.signals.length ? `<table><tr><th>Time</th><th>Instrument</th><th>Signal</th><th class="hide-sm">Chart entry / SL / TGT</th><th class="r">Result</th></tr>${s.signals.map(x => `<tr><td>${ist(x.time)}</td><td>${esc(x.label)}</td><td class="${x.side === "BUY" ? "up" : "down"}">${esc(x.plan.action)}${x.plan.strike ? " " + num(x.plan.strike, 0) : ""}${x.plan.premium ? ` @ ₹${num(x.plan.premium, 1)}` : ""}</td><td class="hide-sm">${num(x.futures.price, 0)} / ${num(x.futures.stop, 0)} / ${num(x.futures.target, 0)}</td><td class="r ${x.result ? (x.result.pnl >= 0 ? "up" : "down") : ""}">${x.result ? money(x.result.pnl) : "open"}</td></tr>`).join("")}</table>` : '<div class="empty">No signals yet today. The desk only signals on a fresh EMA crossover in the trend direction.</div>';
-  $("closed").innerHTML = s.closed.length ? `<table><tr><th>Exit</th><th>Instrument</th><th>Trade</th><th class="hide-sm">Reason</th><th class="r">P&amp;L</th></tr>${s.closed.slice(0, 25).map(t => `<tr><td>${ist(t.exitTime)}</td><td>${esc(t.label)}</td><td>${esc(t.kind === "OPTION" ? t.symbol : t.side + " FUT")}</td><td class="hide-sm">${esc(t.reason)}</td><td class="r ${t.pnl >= 0 ? "up" : "down"}">${money(t.pnl)}</td></tr>`).join("")}</table>` : '<div class="empty">Closed paper trades appear here with their result after estimated costs.</div>';
+  renderResults(s);
   const latest = s.signals[0]?.id ?? "";
   if (seen !== null && latest && latest !== seen && alertsOn) {
     const x = s.signals[0]; beep();
@@ -170,6 +177,32 @@ function render(s) {
   }
   seen = latest;
 }
+
+// ---- Paper results: Today / History ----
+let resultsTab = "today", pickedDay = null, pickedTrades = null, lastState = null;
+const tradeTable = list => `<table><tr><th>Exit</th><th>Instrument</th><th>Trade</th><th class="hide-sm">Reason</th><th class="r">P&amp;L</th></tr>${list.map(t => `<tr><td>${ist(t.exitTime)}</td><td>${esc(t.label)}</td><td>${esc(t.kind === "OPTION" ? t.symbol : t.side + " FUT")}</td><td class="hide-sm">${esc(t.reason)}</td><td class="r ${t.pnl >= 0 ? "up" : "down"}">${money(t.pnl)}</td></tr>`).join("")}</table>`;
+const daySummary = list => { const pnl = list.reduce((a, t) => a + t.pnl, 0), wins = list.filter(t => t.pnl > 0).length; return `<div class="daysum"><span>Trades <b>${list.length}</b></span><span>Won <b>${wins}</b></span><span>Lost <b>${list.length - wins}</b></span><span>Result <b class="${pnl >= 0 ? "up" : "down"}">${money(pnl)}</b></span></div>`; };
+function renderResults(s) {
+  lastState = s;
+  $("tab-today").className = resultsTab === "today" ? "on" : ""; $("tab-history").className = resultsTab === "history" ? "on" : "";
+  if (resultsTab === "today") {
+    $("closed").innerHTML = s.closed.length
+      ? daySummary(s.closed) + tradeTable(s.closed) + `<a class="csv" href="/api/trades.csv?day=${s.today}">⬇ Download today's CSV</a>`
+      : '<div class="empty">No closed paper trades today yet. Each day starts fresh here; older days are under History.</div>';
+    return;
+  }
+  if (!s.history.length) { $("closed").innerHTML = '<div class="empty">History appears here after your first closed paper trade.</div>'; return; }
+  const rows = s.history.map(d => `<tr class="day${d.day === pickedDay ? " sel" : ""}" data-day="${d.day}"><td>${esc(d.day)}</td><td>${d.trades}</td><td class="hide-sm">${d.winRate}%</td><td class="r ${d.pnl >= 0 ? "up" : "down"}">${money(d.pnl)}</td><td class="r ${d.total >= 0 ? "up" : "down"}">${money(d.total)}</td></tr>`).join("");
+  const detail = pickedDay && pickedTrades ? `<h3 style="margin-top:14px">${esc(pickedDay)}</h3>${daySummary(pickedTrades)}${tradeTable(pickedTrades)}<a class="csv" href="/api/trades.csv?day=${pickedDay}">⬇ Download ${esc(pickedDay)} CSV</a>` : '<div class="empty" style="margin-top:8px">Tap a day to see its trades.</div>';
+  $("closed").innerHTML = `<table><tr><th>Day</th><th>Trades</th><th class="hide-sm">Win%</th><th class="r">Result</th><th class="r">Running total</th></tr>${rows}</table>${detail}<br><a class="csv" href="/api/trades.csv">⬇ Download all days (CSV)</a>`;
+  document.querySelectorAll("tr.day").forEach(tr => tr.onclick = async () => {
+    pickedDay = tr.dataset.day;
+    try { pickedTrades = await (await fetch(`/api/trades?day=${pickedDay}`)).json(); } catch { pickedTrades = []; }
+    renderResults(lastState);
+  });
+}
+$("tab-today").onclick = () => { resultsTab = "today"; if (lastState) renderResults(lastState); };
+$("tab-history").onclick = () => { resultsTab = "history"; if (lastState) renderResults(lastState); };
 
 function connect() {
   const es = new EventSource("/api/events");

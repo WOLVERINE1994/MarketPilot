@@ -108,6 +108,8 @@ export function readConfig(env = process.env) {
     },
     // Skip options on their expiry day (default): expiry-day premiums decay extremely fast.
     skipExpiryDay: !/^(0|false|no)$/i.test(env.SKIP_EXPIRY_DAY ?? ""),
+    // End-of-day paper report to Telegram (IST). Empty = off.
+    dailyReport: env.DAILY_REPORT === "" ? "" : time(env.DAILY_REPORT, "23:20"),
     // Crude can be traded as Mini futures or as CE/PE; silver is always CE/PE.
     crudeTrade: (env.CRUDE_TRADE || "OPTIONS").toUpperCase() === "FUTURES" ? "FUTURES" : "OPTIONS",
     optionStrike: ["ATM", "ITM1", "OTM1"].includes((env.OPTION_STRIKE || "").toUpperCase()) ? env.OPTION_STRIKE.toUpperCase() : "ATM",

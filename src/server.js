@@ -3,7 +3,8 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { istClock, istDay } from "./time.js";
+import { istDay } from "./time.js";
+import { summarizeDays, tradesOfDay, tradesCsv } from "./history.js";
 
 const PUBLIC = fileURLToPath(new URL("../public/", import.meta.url));
 const SESSION_DAYS = 30;
@@ -39,11 +40,6 @@ class Sessions {
   drop(token) { if (token && this.map.delete(sha(token))) this.save(); }
 }
 
-function csv(trades) {
-  const head = ["date", "entry_time", "exit_time", "instrument", "kind", "side", "symbol", "entry", "exit", "pnl_after_costs", "reason"];
-  const esc = v => `"${String(v ?? "").replaceAll('"', '""')}"`;
-  return [head.join(","), ...trades.map(t => [istDay(t.entryTime), istClock(t.entryTime), istClock(t.exitTime), t.label, t.kind, t.side, t.symbol, t.entryPrice, t.exitPrice, t.pnl, t.reason].map(esc).join(","))].join("\n");
-}
 
 function readBody(req, limit = 4096) {
   return new Promise((resolve, reject) => {
@@ -117,7 +113,13 @@ export function startServer(desk, { port, host, password, dataDir }) {
       req.on("close", () => { clients.delete(res); clearInterval(keepAlive); });
       return;
     }
-    if (url.pathname === "/api/trades.csv") return send(res, 200, "text/csv", csv(desk.closed), { "Content-Disposition": 'attachment; filename="marketpilot-paper-trades.csv"' });
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("day") ?? "") ? url.searchParams.get("day") : null;
+    if (url.pathname === "/api/trades.csv") {
+      const rows = day ? tradesOfDay(desk.closed, day) : desk.closed;
+      return send(res, 200, "text/csv", tradesCsv(rows), { "Content-Disposition": `attachment; filename="marketpilot-paper-trades-${day ?? "all"}.csv"` });
+    }
+    if (url.pathname === "/api/trades") return send(res, 200, "application/json", JSON.stringify(tradesOfDay(desk.closed, day ?? istDay(desk.now())).reverse()));
+    if (url.pathname === "/api/history") return send(res, 200, "application/json", JSON.stringify(summarizeDays(desk.closed)));
     send(res, 404, "text/plain", "Not found");
   });
   server.listen(port, host);

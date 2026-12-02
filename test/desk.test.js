@@ -252,3 +252,41 @@ test("demo feed produces a working desk with option premiums for every product",
   const q = await feed.quotes([{ exch, token }]);
   assert.ok([...q.values()][0].ltp > 0);
 });
+
+test("dashboard problem messages clear themselves after 2 minutes", async () => {
+  const { desk } = setup();
+  await desk.start(); desk.stop();
+  desk.notice("Internet problem: couldn't reach Angel One (fetch failed).");
+  assert.match(desk.snapshot().feed.message, /Internet problem/);
+  desk.status.messageAt -= 121000;
+  assert.equal(desk.snapshot().feed.message, "");
+});
+
+test("paper history: per-day summary with running total, day CSV, and one Telegram report per day", async () => {
+  const { summarizeDays, dayReport, tradesCsv, tradesOfDay } = await import("../src/history.js");
+  const at = (day, hhmm) => istToMs(day, hhmm);
+  const mk = (day, label, pnl) => ({ label, kind: "OPTION", side: "BUY", symbol: "X", entryTime: at(day, "10:00"), exitTime: at(day, "11:00"), entryPrice: 100, exitPrice: 110, pnl, reason: "Target hit" });
+  const closed = [mk("2026-11-30", "Sensex", 1200), mk("2026-11-30", "Nifty 50", -400), mk("2026-12-01", "Sensex", -300), mk("2026-12-01", "Crude Oil Mini", 900), mk("2026-12-01", "Crude Oil Mini", 150)];
+  const days = summarizeDays(closed);
+  assert.deepEqual(days.map(d => [d.day, d.trades, d.pnl, d.total]), [["2026-12-01", 3, 750, 1550], ["2026-11-30", 2, 800, 800]]);
+  assert.deepEqual(days[0].products["Crude Oil Mini"], { trades: 2, pnl: 1050 });
+  assert.equal(tradesCsv(tradesOfDay(closed, "2026-12-01")).split("\n").length, 4);
+  const text = dayReport(closed, "2026-12-01");
+  assert.match(text, /3 trades · 2 won · 1 lost/); assert.match(text, /Day result: ₹750/); assert.match(text, /Running total since 2026-11-30: ₹1,550 over 2 days/);
+  assert.equal(dayReport(closed, "2026-12-02"), null);
+
+  const { desk, feed, config } = setup({ DAILY_REPORT: "23:20" });
+  await desk.start(); desk.stop();
+  desk.closed = closed;
+  const sent = [], docs = [];
+  desk.notifier.send = async t => { sent.push(t); return true; };
+  desk.notifier.sendDocument = async (name, csv) => { docs.push(name); return true; };
+  assert.equal(await desk.dailyReport(at("2026-12-01", "23:00")), false); // too early
+  assert.equal(await desk.dailyReport(at("2026-12-01", "23:21")), true);
+  assert.equal(await desk.dailyReport(at("2026-12-01", "23:40")), false); // only once a day
+  assert.equal(sent.length, 1); assert.deepEqual(docs, ["marketpilot-2026-12-01.csv"]);
+  assert.equal(new Journal(config.dataDir).lastReportDay(), "2026-12-01"); // survives restarts
+  feed.t = at("2026-12-01", "12:00");
+  const snap = desk.snapshot();
+  assert.equal(snap.today, "2026-12-01"); assert.equal(snap.closed.length, 3); assert.equal(snap.history.length, 2);
+});

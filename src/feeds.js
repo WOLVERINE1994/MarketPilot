@@ -12,7 +12,11 @@ export class AngelFeed {
       apiKey: client.cfg.apiKey, clientCode: client.cfg.clientCode,
       getFeedToken: async () => (await client.ensureSession()).feedToken,
       onTick: tick => this.desk?.onTick(tick),
-      onStatus: s => { if (this.desk) this.desk.status.stream = s; },
+      onStatus: s => {
+        if (!this.desk) return;
+        this.desk.status.stream = s;
+        if (s === "connected" && /^Internet problem/.test(this.desk.status.message)) this.desk.status.message = ""; // recovered
+      },
     });
   }
   now() { return Date.now(); }
@@ -28,8 +32,13 @@ export class AngelFeed {
     this.poll = setInterval(async () => {
       if (Date.now() - this.stream.lastMessage < 10000 || !this.keys.size || this.polling) return;
       this.polling = true;
-      try { for (const q of (await this.client.quotes([...this.keys].map(fromKey))).values()) desk.onTick(q); desk.status.stream = "REST polling (stream quiet)"; }
-      catch (e) { desk.status.message = `Quote polling failed: ${e.message}`; }
+      try {
+        for (const q of (await this.client.quotes([...this.keys].map(fromKey))).values()) desk.onTick(q);
+        desk.status.stream = "REST polling (stream quiet)";
+        if (/^Internet problem/.test(desk.status.message)) desk.status.message = ""; // recovered
+      } catch (e) {
+        desk.notice(`Internet problem: couldn't reach Angel One (${e.message}). Retrying automatically every few seconds.`);
+      }
       finally { this.polling = false; }
     }, 3000);
   }

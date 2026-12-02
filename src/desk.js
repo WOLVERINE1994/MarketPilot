@@ -5,6 +5,7 @@ import { Strategy } from "./strategy.js";
 import { selectContracts, pickOption, nearbyOptions, instKey } from "./contracts.js";
 import { planTrade } from "./risk.js";
 import { istDay, istClock } from "./time.js";
+import { summarizeDays, tradesOfDay, tradesCsv, dayReport } from "./history.js";
 
 const fmt = n => (n == null ? "—" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 }));
 const rupees = n => `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -32,6 +33,9 @@ export class Desk extends EventEmitter {
 
   now() { return this.feed.now ? this.feed.now() : Date.now(); }
 
+  /** Show a problem on the dashboard; it disappears by itself after 2 minutes unless it happens again. */
+  notice(message) { this.status.message = message; this.status.messageAt = Date.now(); }
+
   async start() {
     const keys = this.config.products;
     const rows = await this.feed.contracts(keys);
@@ -39,7 +43,7 @@ export class Desk extends EventEmitter {
     for (const key of keys) {
       const product = PRODUCTS[key];
       const { underlying, optionExpiry, chain, multiplier } = selectContracts(rows, product, today, { skipExpiryDay: this.config.skipExpiryDay });
-      if (!underlying) { this.status.message = `No ${product.label} ${product.kind === "INDEX" ? "index" : "futures"} found in the instrument list`; continue; }
+      if (!underlying) { this.notice(`No ${product.label} ${product.kind === "INDEX" ? "index" : "futures"} found in the instrument list`); continue; }
       const trade = key === "CRUDEOILM" ? this.config.crudeTrade : "OPTIONS";
       const session = product.kind === "INDEX" ? this.config.indexSession : {};
       const p = { key, product, underlying, uKey: instKey(underlying), optionExpiry, chain, multiplier, trade, notes: [],
@@ -98,8 +102,22 @@ export class Desk extends EventEmitter {
     finally { this.historyRetrying = false; }
   }
 
+  /** Once a day after DAILY_REPORT (IST), send the day's paper results + CSV to Telegram. */
+  async dailyReport(now = this.now()) {
+    const at = this.config.dailyReport, day = istDay(now);
+    if (!at || istClock(now) < at || this.journal?.lastReportDay?.() === day || this.reportedDay === day) return false;
+    this.reportedDay = day;
+    this.journal?.setLastReportDay?.(day);
+    const text = dayReport(this.closed, day);
+    if (!text) return false;
+    await this.notifier?.send(text);
+    await this.notifier?.sendDocument?.(`marketpilot-${day}.csv`, tradesCsv(tradesOfDay(this.closed, day)), `Paper trades ${day}`);
+    return true;
+  }
+
   housekeeping() {
     const now = this.now();
+    this.dailyReport(now).catch(() => {});
     for (const p of this.products.values()) p.builder.flush(now);
     if (!this.lastHistoryRetry || now - this.lastHistoryRetry > 120000) { this.lastHistoryRetry = now; this.retryHistory(); }
     if (!this.lastOptionRefresh || now - this.lastOptionRefresh > 60000) {
@@ -143,7 +161,7 @@ export class Desk extends EventEmitter {
         if (ev.type === "ENTRY") await this.enter(p, ev);
         else if (ev.type === "EXIT") await this.exit(p, ev);
         else if (ev.type === "TRAIL") await this.trail(p, ev);
-      } catch (error) { this.status.message = `Signal handling error: ${error.message}`; }
+      } catch (error) { this.notice(`Signal handling error: ${error.message}`); }
     }
     if (events.length) this.emit("update");
   }
@@ -256,8 +274,10 @@ export class Desk extends EventEmitter {
         action: live ? "IN TRADE" : st.ready ? "WAIT" : "WARMING UP" };
     });
     const day = this.dayStats();
-    return { now, feed: { ...this.status, ageSeconds: this.status.lastTick ? Math.round((now - this.status.lastTick) / 1000 / (this.feed.speed || 1)) : null },
+    const fresh = this.status.messageAt && Date.now() - this.status.messageAt < 120000;
+    return { now, feed: { ...this.status, message: fresh ? this.status.message : "", ageSeconds: this.status.lastTick ? Math.round((now - this.status.lastTick) / 1000 / (this.feed.speed || 1)) : null },
       config: { risk: this.config.risk, strategy: this.config.strategy, optionStrike: this.config.optionStrike, telegram: !!this.notifier?.telegram },
-      day, products, signals: this.signals.slice(-20).reverse(), closed: this.closed.slice(-50).reverse(), demo: !!this.feed.demo, demoSpeed: this.feed.speed ?? null };
+      day, products, signals: this.signals.slice(-20).reverse(), today: istDay(now),
+      closed: tradesOfDay(this.closed, istDay(now)).reverse(), history: summarizeDays(this.closed).slice(0, 60), demo: !!this.feed.demo, demoSpeed: this.feed.speed ?? null };
   }
 }

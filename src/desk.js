@@ -6,6 +6,7 @@ import { selectContracts, pickOption, nearbyOptions, instKey } from "./contracts
 import { planTrade } from "./risk.js";
 import { istDay, istClock } from "./time.js";
 import { summarizeDays, tradesOfDay, tradesCsv, dayReport } from "./history.js";
+import { entryMessage, exitMessage, trailMessage, optionName } from "./messages.js";
 
 const fmt = n => (n == null ? "—" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 }));
 const rupees = n => `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -64,7 +65,7 @@ export class Desk extends EventEmitter {
       // Restore an open paper trade after a restart so its stop/target keep being watched.
       const restored = this.open.find(t => t.product === key);
       if (restored) p.strategy.position = { side: restored.side, entry: restored.futuresEntry, stop: restored.stop, target: restored.target,
-        risk: Math.abs(restored.target - restored.futuresEntry) / this.config.strategy.riskReward, time: restored.entryTime };
+        risk: Math.abs(restored.target - restored.futuresEntry) / p.settings.riskReward, time: restored.entryTime, kind: restored.entryKind, orbHigh: restored.orbHigh, orbLow: restored.orbLow };
       this.products.set(key, p);
       this.feed.subscribe([p.uKey]);
       this.resubscribeOptions(p, history.at(-1)?.close);
@@ -177,7 +178,7 @@ export class Desk extends EventEmitter {
 
   async enter(p, ev) {
     const cfg = this.config, day = this.dayStats();
-    const risk = { ...cfg.risk, riskReward: cfg.strategy.riskReward };
+    const risk = { ...cfg.risk, riskReward: p.settings.riskReward }; // per-instrument target (e.g. SENSEX_RISK_REWARD)
     const futuresPlan = p.product.futures ? planTrade({ product: p.product, multiplier: p.multiplier, entry: ev, risk, day }) : null;
     let optionPlan = null;
     if (p.product.options && p.chain.length) {
@@ -200,21 +201,13 @@ export class Desk extends EventEmitter {
     const trade = { id: signal.id, product: p.key, label: p.product.label, side: ev.side, kind: primary.kind, entryTime: ev.time,
       futuresEntry: ev.price, stop: ev.stop, target: ev.target, multiplier: isOption ? primary.lotSize : p.multiplier, cost: cfg.risk.costPerTrade,
       symbol: isOption ? primary.symbol : p.underlying.symbol, optionKey: isOption ? `${primary.exch}|${primary.token}` : null,
-      entryPrice: isOption ? primary.premium : primary.kind === "FUTURES" ? ev.price : null, warnings: primary.warnings };
+      entryPrice: isOption ? primary.premium : primary.kind === "FUTURES" ? ev.price : null, warnings: primary.warnings,
+      verdict: primary.verdict, optionName: isOption ? optionName(p.product.label, primary) : null, delta: primary.delta ?? 0.5,
+      entryKind: p.strategy.position?.kind, orbHigh: p.strategy.position?.orbHigh, orbLow: p.strategy.position?.orbLow };
     this.open.push(trade);
     this.journal?.saveOpen(this.open);
     this.journal?.append({ record: "SIGNAL", ...signal });
-    const head = ev.side === "BUY" ? "🟢" : "🔴";
-    const lines = [`${head} ${p.product.label}: ${primary.action}${isOption ? ` ${fmt(primary.strike)}` : ""} — 1 lot${isOption ? ` (${primary.lotSize} qty)` : ""}`, `Time ${istClock(ev.time)} IST`];
-    if (isOption) {
-      lines.push(`Option: ${primary.symbol}`, `Premium ≈ ₹${fmt(primary.premium)} (1 lot ≈ ${primary.outlay ? rupees(primary.outlay) : "—"})`,
-        `Exit if premium ≈ ₹${fmt(primary.premiumStop)} (stop) or ₹${fmt(primary.premiumTarget)} (target)`);
-    }
-    lines.push(`${p.underlying.symbol} ${fmt(ev.price)} | SL ${fmt(ev.stop)} | Target ${fmt(ev.target)}`);
-    if (primary.estLoss != null) lines.push(`Est. loss at SL ${rupees(primary.estLoss)} · est. profit at target ${rupees(primary.estProfit)}`);
-    lines.push(`Why: ${ev.reason}`);
-    for (const w of primary.warnings) lines.push(`⚠️ ${w}`);
-    await this.notifier?.send(lines.join("\n"));
+    await this.notifier?.send(entryMessage({ label: p.product.label, side: ev.side, plan: primary, unit: p.product.unit }));
   }
 
   async exit(p, ev) {
@@ -235,16 +228,23 @@ export class Desk extends EventEmitter {
     this.journal?.append(closed);
     const s = this.signals.find(x => x.id === t.id); if (s) { s.status = "CLOSED"; s.result = closed; }
     const day = this.dayStats();
-    await this.notifier?.send([`⏹ EXIT ${t.label} (${t.kind === "OPTION" ? t.symbol : t.kind === "FUTURES" ? `${t.side} FUT` : "direction"}) — ${ev.reason}`,
-      `Time ${istClock(ev.time)} IST · ${p.underlying.symbol} ${fmt(ev.price)}`,
-      t.kind === "OPTION" ? `Premium ₹${fmt(t.entryPrice)} → ₹${fmt(exitPrice)}` : `Price ${fmt(t.futuresEntry)} → ${fmt(ev.price)}`,
-      priced ? `Paper result ${rupees(closed.pnl)} after est. costs · Today ${rupees(day.pnl)}` : "Paper result unknown (no premium quote)"].join("\n"));
+    const text = exitMessage({ trade: t, closed, dayPnl: day.pnl });
+    if (text) await this.notifier?.send(text);
   }
 
   async trail(p, ev) {
     const t = this.open.find(x => x.product === p.key);
-    if (t) { t.stop = ev.stop; this.journal?.saveOpen(this.open); }
-    await this.notifier?.send(`↔️ ${p.product.label}: ${ev.reason}. New ${p.product.kind === "INDEX" ? "index" : "futures"} stop ${fmt(ev.stop)}. Move your option stop to your entry premium.`);
+    if (!t) return;
+    t.stop = ev.stop; this.journal?.saveOpen(this.open);
+    // Translate the new chart stop into an option price: current premium minus delta × distance to the stop.
+    let optionStop = null;
+    if (t.kind === "OPTION" && t.optionKey) {
+      const q = this.quotes.get(t.optionKey), mark = q?.bid ?? q?.ltp, px = this.price(p);
+      if (mark > 0 && px > 0) optionStop = Math.max(0.05, Math.round((mark - (t.delta ?? 0.5) * Math.abs(px - ev.stop)) * 20) / 20);
+      if (/breakeven/.test(ev.reason) && t.entryPrice) optionStop = Math.max(optionStop ?? 0, t.entryPrice);
+    }
+    const text = trailMessage({ trade: t, optionStop, kind: /breakeven/.test(ev.reason) ? "breakeven" : "trail" });
+    if (text) await this.notifier?.send(text);
   }
 
   /** Everything the dashboard shows. */

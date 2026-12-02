@@ -67,8 +67,13 @@ test("desk turns a candle-close signal into a CE plan, alert, paper trade and pr
   const sig = desk.signals[0];
   assert.equal(sig.side, "BUY"); assert.equal(sig.plan.kind, "OPTION"); assert.equal(sig.plan.action, "BUY CE");
   assert.equal(sig.plan.symbol, "CRUDEOILM16DEC26101CE"); assert.equal(sig.plan.premium, 0.85);
-  assert.match(sent[0], /Crude Oil Mini: BUY CE 101 — 1 lot \(10 qty\)/);
-  assert.match(sent[0], /SL .* Target/);
+  // Plain-language alert: what to buy, how many, price, and when to sell.
+  assert.match(sent[0], /^🟢 BUY NOW — Crude Oil Mini CALL \(CE\)/);
+  assert.match(sent[0], /\(profit if Crude Oil Mini goes UP\)/);
+  assert.match(sent[0], /Buy: {4}Crude Oil Mini 16 Dec 101 CE/);
+  assert.match(sent[0], /Amount: 1 lot \(10 qty\)/);
+  assert.match(sent[0], /Sell for profit at ₹\d/); assert.match(sent[0], /Sell for loss at {2}₹\d/);
+  assert.doesNotMatch(sent[0], /EMA|RSI|ATR|SL |FUT/);
   assert.equal(desk.open.length, 1);
   // Price falls through the stop → exit, priced at the option bid.
   feed.t += 30000;
@@ -79,7 +84,9 @@ test("desk turns a candle-close signal into a CE plan, alert, paper trade and pr
   const closed = desk.closed.at(-1);
   assert.equal(closed.reason, "Stop-loss hit");
   assert.equal(closed.pnl, Math.round(((0.45 - 0.85) * 10 - 60) * 100) / 100);
-  assert.match(sent.at(-1), /EXIT Crude Oil Mini/);
+  assert.match(sent.at(-1), /^🔔 SELL NOW — Crude Oil Mini 16 Dec 101 CE/);
+  assert.match(sent.at(-1), /Price went the wrong way — exit now to keep the loss small/);
+  assert.match(sent.at(-1), /Result: -₹64 after charges/);
   // Results survive a restart through the journal.
   const again = new Journal(desk.config.dataDir);
   assert.equal(again.closedTrades().length, 1);
@@ -102,7 +109,7 @@ test("index desk: Nifty signal buys an NFO CE, sizes P&L by the 65 lot and squar
   const sig = desk.signals[0];
   assert.equal(sig.plan.action, "BUY CE"); assert.equal(sig.plan.symbol, "NIFTY24NOV26101CE"); assert.equal(sig.plan.lotSize, 65);
   assert.equal(sig.plan.outlay, Math.round(1.25 * 65 * 100) / 100);
-  assert.match(sent[0], /Nifty 50: BUY CE 101 — 1 lot \(65 qty\)/);
+  assert.match(sent[0], /^🟢 BUY NOW — Nifty CALL \(CE\)/); assert.match(sent[0], /Amount: 1 lot \(65 qty\)/);
   desk.onTick({ key: "NFO|14", ltp: 1.6, bid: 1.55, ask: 1.65, time: feed.t + 1000 });
   desk.onTick({ key: "NSE|99926000", ltp: price + 0.1, time: istToMs("2026-11-16", "22:31") });
   await desk.products.get("NIFTY").queue;
@@ -289,4 +296,21 @@ test("paper history: per-day summary with running total, day CSV, and one Telegr
   feed.t = at("2026-12-01", "12:00");
   const snap = desk.snapshot();
   assert.equal(snap.today, "2026-12-01"); assert.equal(snap.closed.length, 3); assert.equal(snap.history.length, 2);
+});
+
+test("alerts say SKIP in plain words when a rule says no, and stay quiet about skipped trades' stops", async () => {
+  const { entryMessage, exitMessage, trailMessage } = await import("../src/messages.js");
+  const plan = { kind: "OPTION", type: "CE", strike: 157000, expiry: "2026-12-28", lotSize: 5, premium: 7896.5, outlay: 39482.5, premiumStop: 7762, premiumTarget: 8165.5,
+    verdict: "SKIP", skip: ["This trade costs ₹39,483 — more than your ₹31,000.", "You've already had 5 trades today (your limit is 4)."], careful: [] };
+  const msg = entryMessage({ label: "Silver Mini", side: "BUY", plan });
+  assert.equal(msg, "🚫 SKIP THIS ONE — Silver Mini\n\nSilver Mini is starting to go UP, but:\n• This trade costs ₹39,483 — more than your ₹31,000.\n• You've already had 5 trades today (your limit is 4).\n\nDon't buy. No action needed.");
+  const trade = { verdict: "SKIP", label: "Silver Mini" };
+  assert.equal(trailMessage({ trade, optionStop: 7900, kind: "breakeven" }), null);
+  assert.equal(exitMessage({ trade, closed: { reason: "Target hit", priced: true, pnl: 1285 }, dayPnl: 0 }), "ℹ️ Paper only: the Silver Mini trade you skipped would have made ₹1,285.");
+  const careful = entryMessage({ label: "Nifty 50", side: "SELL", plan: { ...plan, type: "PE", strike: 26200, expiry: "2026-12-08", lotSize: 65, premium: 120, outlay: 7800, verdict: "CAREFUL", skip: [], careful: ["If it goes wrong you could lose about ₹733 (your limit is ₹620)."] } });
+  assert.match(careful, /^🟡 BUY \(be careful\) — Nifty PUT \(PE\)\n\(profit if Nifty goes DOWN\)/);
+  assert.match(careful, /Buy: {4}Nifty 8 Dec 26,200 PE/);
+  assert.match(careful, /⚠️ If it goes wrong you could lose about ₹733/);
+  const be = trailMessage({ trade: { verdict: "BUY", optionName: "Nifty 8 Dec 26,200 CE" }, optionStop: 121.5, kind: "breakeven" });
+  assert.equal(be, "🛡️ Nifty 8 Dec 26,200 CE is in profit.\nMove your stop-loss to ₹121.5.\nNow this trade can't turn into a loss.");
 });

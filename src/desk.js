@@ -5,6 +5,7 @@ import { Strategy } from "./strategy.js";
 import { selectContracts, pickOption, nearbyOptions, instKey } from "./contracts.js";
 import { planTrade } from "./risk.js";
 import { istDay, istClock } from "./time.js";
+import { summarizeDays, tradesOfDay, tradesCsv, dayReport } from "./history.js";
 
 const fmt = n => (n == null ? "—" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 }));
 const rupees = n => `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -101,8 +102,22 @@ export class Desk extends EventEmitter {
     finally { this.historyRetrying = false; }
   }
 
+  /** Once a day after DAILY_REPORT (IST), send the day's paper results + CSV to Telegram. */
+  async dailyReport(now = this.now()) {
+    const at = this.config.dailyReport, day = istDay(now);
+    if (!at || istClock(now) < at || this.journal?.lastReportDay?.() === day || this.reportedDay === day) return false;
+    this.reportedDay = day;
+    this.journal?.setLastReportDay?.(day);
+    const text = dayReport(this.closed, day);
+    if (!text) return false;
+    await this.notifier?.send(text);
+    await this.notifier?.sendDocument?.(`marketpilot-${day}.csv`, tradesCsv(tradesOfDay(this.closed, day)), `Paper trades ${day}`);
+    return true;
+  }
+
   housekeeping() {
     const now = this.now();
+    this.dailyReport(now).catch(() => {});
     for (const p of this.products.values()) p.builder.flush(now);
     if (!this.lastHistoryRetry || now - this.lastHistoryRetry > 120000) { this.lastHistoryRetry = now; this.retryHistory(); }
     if (!this.lastOptionRefresh || now - this.lastOptionRefresh > 60000) {
@@ -262,6 +277,7 @@ export class Desk extends EventEmitter {
     const fresh = this.status.messageAt && Date.now() - this.status.messageAt < 120000;
     return { now, feed: { ...this.status, message: fresh ? this.status.message : "", ageSeconds: this.status.lastTick ? Math.round((now - this.status.lastTick) / 1000 / (this.feed.speed || 1)) : null },
       config: { risk: this.config.risk, strategy: this.config.strategy, optionStrike: this.config.optionStrike, telegram: !!this.notifier?.telegram },
-      day, products, signals: this.signals.slice(-20).reverse(), closed: this.closed.slice(-50).reverse(), demo: !!this.feed.demo, demoSpeed: this.feed.speed ?? null };
+      day, products, signals: this.signals.slice(-20).reverse(), today: istDay(now),
+      closed: tradesOfDay(this.closed, istDay(now)).reverse(), history: summarizeDays(this.closed).slice(0, 60), demo: !!this.feed.demo, demoSpeed: this.feed.speed ?? null };
   }
 }

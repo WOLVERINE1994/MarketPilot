@@ -20,6 +20,11 @@ export class Journal {
     });
   }
 
+  lastReportDay() {
+    try { return JSON.parse(readFileSync(path.join(this.dir, "report.json"), "utf8")).day; } catch { return null; }
+  }
+  setLastReportDay(day) { writeFileSync(path.join(this.dir, "report.json"), JSON.stringify({ day })); }
+
   saveOpen(trades) {
     const tmp = this.stateFile + ".tmp";
     writeFileSync(tmp, JSON.stringify(trades, null, 1));

@@ -10,7 +10,7 @@ import { readConfig } from "../src/config.js";
 import { startServer } from "../src/server.js";
 import { SmartApiClient } from "../src/smartapi.js";
 import { DemoFeed } from "../src/feeds.js";
-import { istToMs } from "../src/time.js";
+import { istToMs, istDay } from "../src/time.js";
 
 const T0 = istToMs("2026-11-16", "09:15"), FIVE = 300000;
 function closes() {
@@ -279,7 +279,7 @@ test("paper history: per-day summary with running total, day CSV, and one Telegr
   assert.deepEqual(days[0].products["Crude Oil Mini"], { trades: 2, pnl: 1050 });
   assert.equal(tradesCsv(tradesOfDay(closed, "2026-12-01")).split("\n").length, 4);
   const text = dayReport(closed, "2026-12-01");
-  assert.match(text, /3 trades · 2 won · 1 lost/); assert.match(text, /Day result: ₹750/); assert.match(text, /Running total since 2026-11-30: ₹1,550 over 2 days/);
+  assert.match(text, /Trades you could take: 3 \(2 won, 1 lost\)/); assert.match(text, /Day result: ₹750/); assert.match(text, /Running total since 2026-11-30: ₹1,550 over 2 days/);
   assert.equal(dayReport(closed, "2026-12-02"), null);
 
   const { desk, feed, config } = setup({ DAILY_REPORT: "23:20" });
@@ -313,4 +313,27 @@ test("alerts say SKIP in plain words when a rule says no, and stay quiet about s
   assert.match(careful, /⚠️ If it goes wrong you could lose about ₹733/);
   const be = trailMessage({ trade: { verdict: "BUY", optionName: "Nifty 8 Dec 26,200 CE" }, optionStop: 121.5, kind: "breakeven" });
   assert.equal(be, "🛡️ Nifty 8 Dec 26,200 CE is in profit.\nMove your stop-loss to ₹121.5.\nNow this trade can't turn into a loss.");
+});
+
+test("today's review fixes: skipped alerts don't count as your results or limits, and only one index trade at a time", async () => {
+  const { summarizeDays, dayReport } = await import("../src/history.js");
+  const at = (h) => istToMs("2026-12-03", h);
+  const mk = (label, pnl, verdict) => ({ label, kind: "OPTION", side: "BUY", symbol: "X", entryTime: at("10:00"), exitTime: at("11:00"), entryPrice: 1, exitPrice: 1, pnl, reason: "Stop-loss hit", verdict });
+  const closed = [mk("Sensex", 366, "BUY"), mk("Nifty 50", -706.75, "SKIP"), mk("Silver Mini", -2267.5, "SKIP"), mk("Bank Nifty", -661.5, "CAREFUL")];
+  const [d] = summarizeDays(closed);
+  assert.deepEqual([d.trades, d.pnl, d.skipped, d.skippedPnl, d.total], [2, -295.5, 2, -2974.25, -295.5]);
+  assert.match(dayReport(closed, "2026-12-03"), /Skipped alerts \(info only\): 2, would have been -₹2,974/);
+
+  const { desk, feed } = setup({ PRODUCTS: "NIFTY", INDEX_ENTRY_END: "22:00", INDEX_SQUARE_OFF: "22:30" }, niftyRows);
+  await desk.start(); desk.stop();
+  desk.closed = closed.map(t => ({ ...t, exitTime: feed.t - 1000 }));
+  const day = desk.dayStats(istDay(feed.t));
+  assert.equal(day.trades, 2); assert.equal(day.pnl, -295.5); assert.equal(day.skipped, 2);
+  // Another index (Sensex) already open → a new Nifty signal is SKIP with a plain reason.
+  desk.open.push({ product: "SENSEX", label: "Sensex", verdict: "BUY", entryTime: feed.t, side: "SELL", kind: "OPTION" });
+  feed.premiums.set("NFO|14", { ltp: 1.2, bid: 1.15, ask: 1.25 });
+  await desk.enter(desk.products.get("NIFTY"), { side: "BUY", price: 100.9, stop: 100.5, target: 101.7, risk: 0.4, time: feed.t, reason: "test" });
+  const sig = desk.signals.at(-1);
+  assert.equal(sig.plan.verdict, "SKIP");
+  assert.match(sig.plan.skip[0], /You already have a Sensex trade open/);
 });

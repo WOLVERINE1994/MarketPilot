@@ -144,9 +144,20 @@ export class Desk extends EventEmitter {
 
   onCandleClose(p, candle) { this.handle(p, p.strategy.onCandle(candle)); }
 
+  /**
+   * Today's numbers for YOUR rules: only trades you could actually take count
+   * (alerts marked SKIP are paper-only information and don't use up your limits).
+   */
   dayStats(day = istDay(this.now())) {
-    const today = this.closed.filter(t => istDay(t.exitTime) === day);
-    return { pnl: today.reduce((s, t) => s + t.pnl, 0), trades: today.length + this.open.filter(t => istDay(t.entryTime) === day).length };
+    const taken = t => t.verdict !== "SKIP";
+    const closedToday = this.closed.filter(t => istDay(t.exitTime) === day);
+    const openToday = this.open.filter(t => istDay(t.entryTime) === day);
+    return {
+      pnl: closedToday.filter(taken).reduce((s, t) => s + t.pnl, 0),
+      trades: closedToday.filter(taken).length + openToday.filter(taken).length,
+      skippedPnl: closedToday.filter(t => !taken(t)).reduce((s, t) => s + t.pnl, 0),
+      skipped: closedToday.filter(t => !taken(t)).length + openToday.filter(t => !taken(t)).length,
+    };
   }
 
   /** Events for one product are processed strictly in order (entry pricing awaits a quote). */
@@ -178,15 +189,21 @@ export class Desk extends EventEmitter {
 
   async enter(p, ev) {
     const cfg = this.config, day = this.dayStats();
+    // Nifty, Bank Nifty and Sensex move together: a second index trade at the same time is the same bet twice.
+    const extraSkip = [];
+    if (p.product.kind === "INDEX") {
+      const other = this.open.find(t => t.verdict !== "SKIP" && PRODUCTS[t.product]?.kind === "INDEX");
+      if (other) extraSkip.push(`You already have a ${other.label.replace(/ 50$/, "")} trade open. Indices move together, so one index trade at a time is enough.`);
+    }
     const risk = { ...cfg.risk, riskReward: p.settings.riskReward }; // per-instrument target (e.g. SENSEX_RISK_REWARD)
-    const futuresPlan = p.product.futures ? planTrade({ product: p.product, multiplier: p.multiplier, entry: ev, risk, day }) : null;
+    const futuresPlan = p.product.futures ? planTrade({ product: p.product, multiplier: p.multiplier, entry: ev, risk, day, extraSkip }) : null;
     let optionPlan = null;
     if (p.product.options && p.chain.length) {
       const option = pickOption(p.chain, ev.price, ev.side, cfg.optionStrike);
       if (option) {
         this.feed.subscribe([instKey(option)]);
         const prem = await this.optionPremium(option);
-        optionPlan = planTrade({ product: p.product, multiplier: p.multiplier ?? option.lotSize, entry: ev, risk, moneyness: cfg.optionStrike, option, premium: prem?.buy ?? null, day });
+        optionPlan = planTrade({ product: p.product, multiplier: p.multiplier ?? option.lotSize, entry: ev, risk, moneyness: cfg.optionStrike, option, premium: prem?.buy ?? null, day, extraSkip });
       }
     }
     const primary = (p.trade === "OPTIONS" && optionPlan) || futuresPlan || optionPlan

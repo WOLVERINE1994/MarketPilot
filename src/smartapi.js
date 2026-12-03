@@ -71,20 +71,32 @@ export class SmartApiClient {
     return this.session;
   }
 
-  async post(urlPath, payload, { retry = true, timeout = 15000, attempt = 0 } = {}) {
+  async post(urlPath, payload, { retry = true, timeout = 15000, attempt = 0, method = "POST" } = {}) {
     await this.ensureSession();
-    const res = await this.fetch(`${BASE}${urlPath}`, { method: "POST", headers: this.headers(), body: JSON.stringify(payload), signal: AbortSignal.timeout(timeout) });
+    const res = await this.fetch(`${BASE}${urlPath}`, { method, headers: this.headers(), body: method === "GET" ? undefined : JSON.stringify(payload), signal: AbortSignal.timeout(timeout) });
     const body = await res.json().catch(() => null);
     const expired = res.status === 401 || ["AG8001", "AG8002", "AG8003"].includes(body?.errorcode);
-    if (expired && retry) { this.session = null; return this.post(urlPath, payload, { retry: false, timeout, attempt }); }
+    if (expired && retry) { this.session = null; return this.post(urlPath, payload, { retry: false, timeout, attempt, method }); }
     // "Too many requests" (429) or "Access denied because of exceeding access rate" (403): wait and retry.
     const limited = res.status === 429 || res.status === 403 || /too many|access rate|rate limit/i.test(body?.message ?? "");
     if (limited && attempt < 4) {
       await new Promise(r => setTimeout(r, this.backoffMs * 2 ** attempt));
-      return this.post(urlPath, payload, { retry, timeout, attempt: attempt + 1 });
+      return this.post(urlPath, payload, { retry, timeout, attempt: attempt + 1, method });
     }
     if (!res.ok || !body || body.status === false) throw new SmartApiError(`SmartAPI ${urlPath} failed: ${body?.message || res.status}`, body?.errorcode);
     return body.data;
+  }
+
+  /**
+   * Money available to trade, read from your Angel One account (read-only "RMS limits").
+   * `net` is what you can use right now (cash + collateral − margin already in use).
+   */
+  async funds() {
+    const data = await this.post("/rest/secure/angelbroking/user/v1/getRMS", null, { method: "GET", timeout: 10000 });
+    const n = v => (v === undefined || v === null || v === "" ? null : Number(v));
+    const net = n(data?.net) ?? n(data?.availablecash);
+    if (!(net >= 0)) throw new SmartApiError("Angel One did not return your available funds");
+    return { available: net, cash: n(data?.availablecash), used: n(data?.utiliseddebits), time: Date.now() };
   }
 
   /** Instrument rows (futures, options, index rows) for the configured products, cached on disk once per IST day. */

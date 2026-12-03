@@ -39,7 +39,7 @@ export function planTrade({ product, multiplier = product.multiplier, entry, ris
   }
   // Plain-language verdict for alerts: SKIP (a rule says no), CAREFUL (riskier than your limit) or BUY.
   const skip = [...extraSkip], careful = [];
-  if (plan.outlay > cfg.capital) skip.push(`This trade costs ${inr(plan.outlay)} — more than your ${inr(cfg.capital)}.`);
+  if (plan.outlay > cfg.capital) skip.push(`This trade costs ${inr(plan.outlay)} — more than ${cfg.capitalSource === "angel" ? `the ${inr(cfg.capital)} available in your account` : `your ${inr(cfg.capital)}`}.`);
   if (day.pnl <= -cfg.dailyLossLimit) skip.push(`You've already lost ${inr(Math.abs(day.pnl))} today. Your rule says stop for today.`);
   if (day.trades >= cfg.maxTradesPerDay) skip.push(`You've already had ${day.trades} trades today (your limit is ${cfg.maxTradesPerDay}).`);
   if (plan.estLoss > cfg.maxLossPerTrade) careful.push(`If it goes wrong you could lose about ${inr(plan.estLoss)} (your limit is ${inr(cfg.maxLossPerTrade)}).`);

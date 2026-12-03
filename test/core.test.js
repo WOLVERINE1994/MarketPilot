@@ -158,3 +158,17 @@ test("per-instrument settings from .env (e.g. SENSEX_TIMEFRAME) override the gen
   assert.equal(c.productStrategy.SENSEX.timeframe, 3);
   assert.equal(c.strategy.timeframe, 5);
 });
+
+test("money rules follow your live Angel One balance (CAPITAL=auto, percent limits)", async () => {
+  const { resolveRisk } = await import("../src/config.js");
+  const auto = readConfig({});
+  assert.equal(auto.risk.capital, 31000); assert.equal(auto.risk.maxLossPerTrade, 620); assert.equal(auto.risk.dailyLossLimit, 1550);
+  const live = resolveRisk(auto.riskRules, 48250);
+  assert.deepEqual([live.capital, live.maxLossPerTrade, live.dailyLossLimit, live.capitalSource], [48250, 965, 2413, "angel"]);
+  const fixed = readConfig({ CAPITAL: "31000", MAX_LOSS_PER_TRADE: "620", DAILY_LOSS_LIMIT: "1500" });
+  const still = resolveRisk(fixed.riskRules, 48250); // a fixed CAPITAL ignores the live balance
+  assert.deepEqual([still.capital, still.maxLossPerTrade, still.dailyLossLimit, still.capitalSource], [31000, 620, 1500, "settings"]);
+  const plan = planTrade({ product: PRODUCTS.SILVERM, entry: { side: "BUY", price: 157000, stop: 156500, target: 158000 }, risk: { ...live, riskReward: 2 },
+    option: { symbol: "S", token: "1", exch: "MCX", strike: 157000, type: "CE", tickSize: 0.5, expiry: "2026-12-28" }, premium: 9800 });
+  assert.equal(plan.verdict, "SKIP"); assert.match(plan.skip[0], /more than the ₹48,250 available in your account/);
+});

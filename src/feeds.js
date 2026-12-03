@@ -23,6 +23,7 @@ export class AngelFeed {
   contracts(productKeys) { return this.client.instruments(productKeys); }
   history(inst, from, to) { return this.client.candles(inst, from, to); }
   quotes(instruments) { return this.client.quotes(instruments); }
+  funds() { return this.client.funds(); }
   subscribe(keys) { keys.forEach(k => this.keys.add(k)); this.stream.subscribe(keys); }
 
   attach(desk) {

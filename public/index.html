@@ -73,9 +73,9 @@
 <main>
   <div id="banner"></div>
   <section class="summary">
+    <div class="kpi"><span id="moneylabel">Money available</span><b id="money">—</b><span id="maxloss"></span></div>
     <div class="kpi"><span>Today's paper P&amp;L</span><b id="pnl">—</b></div>
     <div class="kpi"><span>Trades today</span><b id="trades">—</b></div>
-    <div class="kpi"><span>Max loss / trade</span><b id="maxloss">—</b></div>
     <div class="kpi"><span>Daily loss limit left</span><b id="dailyleft">—</b></div>
   </section>
   <nav class="watch" id="watch"></nav>
@@ -160,7 +160,9 @@ function render(s) {
     + (s.feed.message ? `<div class="notice" style="margin-top:8px">${esc(s.feed.message)}</div>` : "");
   $("pnl").textContent = money(s.day.pnl); $("pnl").className = s.day.pnl >= 0 ? "up" : "down";
   $("trades").textContent = `${s.day.trades} / ${s.config.risk.maxTradesPerDay}`;
-  $("maxloss").textContent = money(s.config.risk.maxLossPerTrade);
+  $("money").textContent = money(s.config.risk.capital);
+  $("moneylabel").textContent = s.config.risk.capitalSource === "angel" ? `Money available · Angel One ${ist(s.funds?.time)}` : "Money (from settings)";
+  $("maxloss").textContent = `Max loss per trade ${money(s.config.risk.maxLossPerTrade)}`;
   const left = s.config.risk.dailyLossLimit + Math.min(0, s.day.pnl);
   $("dailyleft").textContent = money(Math.max(0, left)); $("dailyleft").className = left <= 0 ? "down" : "";
   $("watch").innerHTML = s.products.map(p => {

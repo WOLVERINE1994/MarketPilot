@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { PRODUCTS } from "./config.js";
+import { PRODUCTS, resolveRisk } from "./config.js";
 import { aggregate, CandleBuilder } from "./candles.js";
 import { Strategy } from "./strategy.js";
 import { selectContracts, pickOption, nearbyOptions, instKey } from "./contracts.js";
@@ -33,6 +33,19 @@ export class Desk extends EventEmitter {
   }
 
   now() { return this.feed.now ? this.feed.now() : Date.now(); }
+
+  /** Your money right now (from Angel One when CAPITAL=auto) and the rupee limits that follow from it. */
+  risk() { return resolveRisk(this.config.riskRules ?? this.config.risk, this.funds?.available); }
+
+  /** Read available funds from Angel One (read-only). Every 5 minutes, or sooner when `maxAgeMs` says so. */
+  async refreshFunds(maxAgeMs = 300000) {
+    if (!this.config.riskRules?.capitalAuto || !this.feed.funds || this.fundsLoading) return;
+    if (this.funds && Date.now() - this.funds.time < maxAgeMs) return;
+    this.fundsLoading = true;
+    try { this.funds = await this.feed.funds(); }
+    catch (e) { if (!this.funds) this.notice(`Couldn't read your available money from Angel One (${e.message}); using CAPITAL from settings.`); }
+    finally { this.fundsLoading = false; }
+  }
 
   /** Show a problem on the dashboard; it disappears by itself after 2 minutes unless it happens again. */
   notice(message) { this.status.message = message; this.status.messageAt = Date.now(); }
@@ -119,6 +132,7 @@ export class Desk extends EventEmitter {
   housekeeping() {
     const now = this.now();
     this.dailyReport(now).catch(() => {});
+    this.refreshFunds().catch(() => {});
     for (const p of this.products.values()) p.builder.flush(now);
     if (!this.lastHistoryRetry || now - this.lastHistoryRetry > 120000) { this.lastHistoryRetry = now; this.retryHistory(); }
     if (!this.lastOptionRefresh || now - this.lastOptionRefresh > 60000) {
@@ -188,14 +202,15 @@ export class Desk extends EventEmitter {
   }
 
   async enter(p, ev) {
-    const cfg = this.config, day = this.dayStats();
+    await this.refreshFunds(60000); // use your up-to-date balance for this alert
+    const cfg = this.config, day = this.dayStats(), money = this.risk();
     // Nifty, Bank Nifty and Sensex move together: a second index trade at the same time is the same bet twice.
     const extraSkip = [];
     if (p.product.kind === "INDEX") {
       const other = this.open.find(t => t.verdict !== "SKIP" && PRODUCTS[t.product]?.kind === "INDEX");
       if (other) extraSkip.push(`You already have a ${other.label.replace(/ 50$/, "")} trade open. Indices move together, so one index trade at a time is enough.`);
     }
-    const risk = { ...cfg.risk, riskReward: p.settings.riskReward }; // per-instrument target (e.g. SENSEX_RISK_REWARD)
+    const risk = { ...money, riskReward: p.settings.riskReward }; // your live money + per-instrument target (e.g. SENSEX_RISK_REWARD)
     const futuresPlan = p.product.futures ? planTrade({ product: p.product, multiplier: p.multiplier, entry: ev, risk, day, extraSkip }) : null;
     let optionPlan = null;
     if (p.product.options && p.chain.length) {
@@ -216,7 +231,7 @@ export class Desk extends EventEmitter {
     this.signals.push(signal); this.signals = this.signals.slice(-50);
     const isOption = primary.kind === "OPTION";
     const trade = { id: signal.id, product: p.key, label: p.product.label, side: ev.side, kind: primary.kind, entryTime: ev.time,
-      futuresEntry: ev.price, stop: ev.stop, target: ev.target, multiplier: isOption ? primary.lotSize : p.multiplier, cost: cfg.risk.costPerTrade,
+      futuresEntry: ev.price, stop: ev.stop, target: ev.target, multiplier: isOption ? primary.lotSize : p.multiplier, cost: money.costPerTrade,
       symbol: isOption ? primary.symbol : p.underlying.symbol, optionKey: isOption ? `${primary.exch}|${primary.token}` : null,
       entryPrice: isOption ? primary.premium : primary.kind === "FUTURES" ? ev.price : null, warnings: primary.warnings,
       verdict: primary.verdict, optionName: isOption ? optionName(p.product.label, primary) : null, delta: primary.delta ?? 0.5,
@@ -293,7 +308,8 @@ export class Desk extends EventEmitter {
     const day = this.dayStats();
     const fresh = this.status.messageAt && Date.now() - this.status.messageAt < 120000;
     return { now, feed: { ...this.status, message: fresh ? this.status.message : "", ageSeconds: this.status.lastTick ? Math.round((now - this.status.lastTick) / 1000 / (this.feed.speed || 1)) : null },
-      config: { risk: this.config.risk, strategy: this.config.strategy, optionStrike: this.config.optionStrike, telegram: !!this.notifier?.telegram },
+      funds: this.funds ? { available: this.funds.available, time: this.funds.time } : null,
+      config: { risk: this.risk(), strategy: this.config.strategy, optionStrike: this.config.optionStrike, telegram: !!this.notifier?.telegram },
       day, products, signals: this.signals.slice(-20).reverse(), today: istDay(now),
       closed: tradesOfDay(this.closed, istDay(now)).reverse(), history: summarizeDays(this.closed).slice(0, 60), demo: !!this.feed.demo, demoSpeed: this.feed.speed ?? null };
   }

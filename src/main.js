@@ -24,6 +24,8 @@ async function askTotp() {
 async function check(client) {
   await client.login();
   console.log("✅ Angel One login OK");
+  try { const f = await client.funds(); console.log(`💰 Money available in your account: ₹${Math.round(f.available).toLocaleString("en-IN")}`); }
+  catch (e) { console.log(`💰 Couldn't read your available money (${e.message}) — CAPITAL from .env will be used`); }
   const rows = await client.instruments(config.products);
   for (const key of config.products) {
     const product = PRODUCTS[key];

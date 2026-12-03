@@ -337,3 +337,17 @@ test("today's review fixes: skipped alerts don't count as your results or limits
   assert.equal(sig.plan.verdict, "SKIP");
   assert.match(sig.plan.skip[0], /You already have a Sensex trade open/);
 });
+
+test("SmartAPI funds() reads your available money from Angel One (read-only RMS)", async () => {
+  const calls = [];
+  const fetchImpl = async (url, opts) => {
+    calls.push({ url, method: opts?.method, body: opts?.body });
+    if (url.includes("loginByPassword")) return { ok: true, status: 200, json: async () => ({ status: true, data: { jwtToken: "j", feedToken: "f" } }) };
+    return { ok: true, status: 200, json: async () => ({ status: true, data: { net: "48250.75", availablecash: "40000", utiliseddebits: "1200" } }) };
+  };
+  const client = new SmartApiClient({ apiKey: "k", clientCode: "C", pin: "1", totpSecret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" }, { fetchImpl, dataDir: tmpdir() });
+  const f = await client.funds();
+  assert.equal(f.available, 48250.75); assert.equal(f.cash, 40000);
+  const rms = calls.find(c => c.url.endsWith("/user/v1/getRMS"));
+  assert.equal(rms.method, "GET"); assert.equal(rms.body, undefined);
+});

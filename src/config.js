@@ -30,6 +30,13 @@ const num = (value, fallback) => {
   const n = Number(value);
   return value !== undefined && value !== "" && Number.isFinite(n) ? n : fallback;
 };
+/** "2%" -> 2, "620" -> null (fixed rupees), unset -> default percent. */
+const pct = (value, fallback) => {
+  const v = (value ?? "").trim();
+  if (v === "") return fallback;
+  const m = /^(\d+(?:\.\d+)?)\s*%$/.exec(v);
+  return m ? Number(m[1]) : null;
+};
 const time = (value, fallback) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(value ?? "") ? value : fallback);
 
 export function loadEnv(file = path.join(process.cwd(), ".env")) {
@@ -58,7 +65,24 @@ export function productOverrides(env, key) {
   return o;
 }
 
+/** Turn the risk rules into rupee amounts for the money you have now. */
+export function resolveRisk(risk, liveCapital = null) {
+  const capital = risk.capitalAuto && liveCapital > 0 ? liveCapital : risk.capital;
+  const of = p => Math.round((capital * p) / 100);
+  return {
+    ...risk, capital, capitalSource: risk.capitalAuto && liveCapital > 0 ? "angel" : "settings",
+    maxLossPerTrade: risk.maxLossPerTradePct !== null ? of(risk.maxLossPerTradePct) : risk.maxLossPerTrade,
+    dailyLossLimit: risk.dailyLossLimitPct !== null ? of(risk.dailyLossLimitPct) : risk.dailyLossLimit,
+  };
+}
+
 export function readConfig(env = process.env) {
+  const cfg = buildConfig(env);
+  cfg.risk = resolveRisk(cfg.riskRules); // rupee limits for the CAPITAL in settings; the desk re-resolves with your live balance
+  return cfg;
+}
+
+function buildConfig(env) {
   const products = (env.PRODUCTS || "CRUDEOILM,SILVERM,NIFTY,BANKNIFTY,SENSEX").split(",").map(s => s.trim().toUpperCase()).filter(k => PRODUCTS[k]);
   return {
     angel: {
@@ -70,10 +94,15 @@ export function readConfig(env = process.env) {
       publicIp: env.ANGEL_CLIENT_PUBLIC_IP?.trim() || "",
       mac: env.ANGEL_MAC_ADDRESS?.trim() || "",
     },
-    risk: {
-      capital: num(env.CAPITAL, 31000),
-      maxLossPerTrade: num(env.MAX_LOSS_PER_TRADE, 620),
-      dailyLossLimit: num(env.DAILY_LOSS_LIMIT, 1500),
+    riskRules: {
+      // CAPITAL=auto reads your available money from Angel One; a number fixes it.
+      capitalAuto: !/^\d/.test((env.CAPITAL ?? "auto").trim()),
+      capital: num(env.CAPITAL, num(env.CAPITAL_FALLBACK, 31000)),
+      // "2%" = percent of your money; a plain number = fixed rupees.
+      maxLossPerTradePct: pct(env.MAX_LOSS_PER_TRADE, 2),
+      maxLossPerTrade: pct(env.MAX_LOSS_PER_TRADE, 2) === null ? num(env.MAX_LOSS_PER_TRADE, 620) : null,
+      dailyLossLimitPct: pct(env.DAILY_LOSS_LIMIT, 5),
+      dailyLossLimit: pct(env.DAILY_LOSS_LIMIT, 5) === null ? num(env.DAILY_LOSS_LIMIT, 1500) : null,
       maxTradesPerDay: num(env.MAX_TRADES_PER_DAY, 4),
       costPerTrade: num(env.COST_PER_TRADE, 60),
     },

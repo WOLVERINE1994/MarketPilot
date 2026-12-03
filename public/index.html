@@ -51,6 +51,7 @@
   td.r, th.r { text-align:right; }
   .tabs { margin-left:auto; display:flex; gap:6px; } .tabs button.on { background:var(--blue); border-color:var(--blue); color:#fff; }
   .daysum { display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13px; color:var(--muted); margin:2px 0 8px; } .daysum b { color:var(--text); }
+  tr.skipped td { opacity:.55; }
   tr.day { cursor:pointer; } tr.day:hover td { background:#1c2129; } tr.day.sel td { background:#1d2a44; }
   .csv { display:inline-block; margin-top:8px; font-size:12.5px; color:var(--blue); }
   .empty { color:var(--muted); font-size:13px; padding:6px 0; }
@@ -180,8 +181,13 @@ function render(s) {
 
 // ---- Paper results: Today / History ----
 let resultsTab = "today", pickedDay = null, pickedTrades = null, lastState = null;
-const tradeTable = list => `<table><tr><th>Exit</th><th>Instrument</th><th>Trade</th><th class="hide-sm">Reason</th><th class="r">P&amp;L</th></tr>${list.map(t => `<tr><td>${ist(t.exitTime)}</td><td>${esc(t.label)}</td><td>${esc(t.kind === "OPTION" ? t.symbol : t.side + " FUT")}</td><td class="hide-sm">${esc(t.reason)}</td><td class="r ${t.pnl >= 0 ? "up" : "down"}">${money(t.pnl)}</td></tr>`).join("")}</table>`;
-const daySummary = list => { const pnl = list.reduce((a, t) => a + t.pnl, 0), wins = list.filter(t => t.pnl > 0).length; return `<div class="daysum"><span>Trades <b>${list.length}</b></span><span>Won <b>${wins}</b></span><span>Lost <b>${list.length - wins}</b></span><span>Result <b class="${pnl >= 0 ? "up" : "down"}">${money(pnl)}</b></span></div>`; };
+const taken = t => t.verdict !== "SKIP";
+const tradeTable = list => `<table><tr><th>Exit</th><th>Instrument</th><th>Trade</th><th class="hide-sm">Reason</th><th class="r">P&amp;L</th></tr>${list.map(t => `<tr class="${taken(t) ? "" : "skipped"}"><td>${ist(t.exitTime)}</td><td>${esc(t.label)}${taken(t) ? "" : ' <span class="pill">skipped</span>'}</td><td>${esc(t.optionName ?? (t.kind === "OPTION" ? t.symbol : t.side + " FUT"))}</td><td class="hide-sm">${esc(t.reason)}</td><td class="r ${t.pnl >= 0 ? "up" : "down"}">${money(t.pnl)}</td></tr>`).join("")}</table>`;
+const daySummary = list => {
+  const real = list.filter(taken), skip = list.filter(t => !taken(t));
+  const pnl = real.reduce((a, t) => a + t.pnl, 0), wins = real.filter(t => t.pnl > 0).length, spnl = skip.reduce((a, t) => a + t.pnl, 0);
+  return `<div class="daysum"><span>Trades you could take <b>${real.length}</b></span><span>Won <b>${wins}</b></span><span>Lost <b>${real.length - wins}</b></span><span>Result <b class="${pnl >= 0 ? "up" : "down"}">${money(pnl)}</b></span>${skip.length ? `<span>Skipped alerts <b>${skip.length}</b> (would have been ${money(spnl)})</span>` : ""}</div>`;
+};
 function renderResults(s) {
   lastState = s;
   $("tab-today").className = resultsTab === "today" ? "on" : ""; $("tab-history").className = resultsTab === "history" ? "on" : "";
@@ -192,7 +198,7 @@ function renderResults(s) {
     return;
   }
   if (!s.history.length) { $("closed").innerHTML = '<div class="empty">History appears here after your first closed paper trade.</div>'; return; }
-  const rows = s.history.map(d => `<tr class="day${d.day === pickedDay ? " sel" : ""}" data-day="${d.day}"><td>${esc(d.day)}</td><td>${d.trades}</td><td class="hide-sm">${d.winRate}%</td><td class="r ${d.pnl >= 0 ? "up" : "down"}">${money(d.pnl)}</td><td class="r ${d.total >= 0 ? "up" : "down"}">${money(d.total)}</td></tr>`).join("");
+  const rows = s.history.map(d => `<tr class="day${d.day === pickedDay ? " sel" : ""}" data-day="${d.day}"><td>${esc(d.day)}</td><td>${d.trades}${d.skipped ? ` <span class="pill">+${d.skipped} skipped</span>` : ""}</td><td class="hide-sm">${d.winRate}%</td><td class="r ${d.pnl >= 0 ? "up" : "down"}">${money(d.pnl)}</td><td class="r ${d.total >= 0 ? "up" : "down"}">${money(d.total)}</td></tr>`).join("");
   const detail = pickedDay && pickedTrades ? `<h3 style="margin-top:14px">${esc(pickedDay)}</h3>${daySummary(pickedTrades)}${tradeTable(pickedTrades)}<a class="csv" href="/api/trades.csv?day=${pickedDay}">⬇ Download ${esc(pickedDay)} CSV</a>` : '<div class="empty" style="margin-top:8px">Tap a day to see its trades.</div>';
   $("closed").innerHTML = `<table><tr><th>Day</th><th>Trades</th><th class="hide-sm">Win%</th><th class="r">Result</th><th class="r">Running total</th></tr>${rows}</table>${detail}<br><a class="csv" href="/api/trades.csv">⬇ Download all days (CSV)</a>`;
   document.querySelectorAll("tr.day").forEach(tr => tr.onclick = async () => {

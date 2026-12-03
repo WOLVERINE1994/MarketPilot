@@ -16,7 +16,7 @@ import { aggregate } from "./candles.js";
 //   npm run backtest -- --product NIFTY --days 120 --timeframe 15 --atr-stop 1.2 --rr 2.5   (compare settings)
 //   npm run backtest -- --product NIFTY --days 120 --compare   (breakeven+costs / trailing / pullback, side by side)
 //   npm run backtest -- --product SENSEX --days 120 --optimize   (search ~70 settings, learn/check split)
-//   flags: --cover-costs  --trail 1  --pullback
+//   flags: --cover-costs  --trail 1  --pullback  --entry-end 13:30
 // CSV columns: time,open,high,low,close[,volume]  (time as ISO or "YYYY-MM-DD HH:MM" IST)
 const argv = process.argv.slice(2);
 const opt = name => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
@@ -91,6 +91,7 @@ if (opt("timeframe")) overrides.timeframe = Math.max(1, Math.round(Number(opt("t
 if (opt("atr-stop")) overrides.atrStop = Number(opt("atr-stop"));
 if (opt("rr")) overrides.riskReward = Number(opt("rr"));
 if (opt("trail")) overrides.trailAtr = Number(opt("trail"));
+if (/^\d{2}:\d{2}$/.test(opt("entry-end") ?? "")) overrides.entryEnd = opt("entry-end"); // e.g. --entry-end 13:30
 if (argv.includes("--cover-costs")) overrides.breakevenCoverCosts = true;
 if (argv.includes("--pullback")) overrides.pullbackEntries = true;
 const strategy = { ...config.strategy, ...(product.kind === "INDEX" ? config.indexSession : {}), ...config.productStrategy[productKey], ...overrides };

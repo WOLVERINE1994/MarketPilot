@@ -9,7 +9,7 @@ const roundTick = (n, tick) => Math.max(tick, Math.round(Math.round(n / tick) * 
  * delta (ATM ≈ 0.5); real premiums also move with time decay and volatility.
  * Warnings never hide the signal — they tell you what the rules think.
  */
-export function planTrade({ product, multiplier = product.multiplier, entry, risk: cfg, moneyness = "ATM", option = null, premium = null, day = { pnl: 0, trades: 0 } }) {
+export function planTrade({ product, multiplier = product.multiplier, entry, risk: cfg, moneyness = "ATM", option = null, premium = null, day = { pnl: 0, trades: 0 }, extraSkip = [] }) {
   const stopDist = Math.abs(entry.price - entry.stop);
   const warnings = [];
   let plan;
@@ -38,7 +38,7 @@ export function planTrade({ product, multiplier = product.multiplier, entry, ris
     if (estLoss > cfg.maxLossPerTrade) warnings.push(`Estimated loss at stop ${inr(estLoss)} is above your ${inr(cfg.maxLossPerTrade)} per-trade limit`);
   }
   // Plain-language verdict for alerts: SKIP (a rule says no), CAREFUL (riskier than your limit) or BUY.
-  const skip = [], careful = [];
+  const skip = [...extraSkip], careful = [];
   if (plan.outlay > cfg.capital) skip.push(`This trade costs ${inr(plan.outlay)} — more than your ${inr(cfg.capital)}.`);
   if (day.pnl <= -cfg.dailyLossLimit) skip.push(`You've already lost ${inr(Math.abs(day.pnl))} today. Your rule says stop for today.`);
   if (day.trades >= cfg.maxTradesPerDay) skip.push(`You've already had ${day.trades} trades today (your limit is ${cfg.maxTradesPerDay}).`);

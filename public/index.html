@@ -74,7 +74,7 @@
   <div id="banner"></div>
   <section class="summary">
     <div class="kpi"><span id="moneylabel">Money available</span><b id="money">—</b><span id="maxloss"></span></div>
-    <div class="kpi"><span>Today's paper P&amp;L</span><b id="pnl">—</b></div>
+    <div class="kpi"><span>Today's paper P&amp;L</span><b id="pnl">—</b><span id="pnlnote"></span></div>
     <div class="kpi"><span>Trades today</span><b id="trades">—</b></div>
     <div class="kpi"><span>Daily loss limit left</span><b id="dailyleft">—</b></div>
   </section>
@@ -159,6 +159,7 @@ function render(s) {
   $("banner").innerHTML = (s.demo ? `<div class="notice demo">DEMO mode — simulated prices at ${s.demoSpeed}× speed so you can see how signals look. Run <b>npm start</b> with your Angel One details for real data.</div>` : "")
     + (s.feed.message ? `<div class="notice" style="margin-top:8px">${esc(s.feed.message)}</div>` : "");
   $("pnl").textContent = money(s.day.pnl); $("pnl").className = s.day.pnl >= 0 ? "up" : "down";
+  $("pnlnote").textContent = s.day.skipped ? `${s.day.skipped} skipped alert${s.day.skipped > 1 ? "s" : ""} not counted (${money(s.day.skippedPnl)})` : "Only trades you could take";
   $("trades").textContent = `${s.day.trades} / ${s.config.risk.maxTradesPerDay}`;
   $("money").textContent = money(s.config.risk.capital);
   $("moneylabel").textContent = s.config.risk.capitalSource === "angel" ? `Money available · Angel One ${ist(s.funds?.time)}` : "Money (from settings)";
@@ -171,7 +172,13 @@ function render(s) {
     return `<a href="#card-${p.key}" class="${cls}">${esc(p.label)}<b>${num(p.price, p.kind === "INDEX" ? 1 : 0)}</b><span class="${o ? (o.side === "BUY" ? "up" : "down") : p.status.trend === "UPTREND" ? "up" : p.status.trend === "DOWNTREND" ? "down" : ""}">${esc(tag)}</span></a>`;
   }).join("");
   $("products").innerHTML = s.products.map(p => productCard(p, s.config)).join("") || '<div class="empty">Loading instruments…</div>';
-  $("signals").innerHTML = s.signals.length ? `<table><tr><th>Time</th><th>Instrument</th><th>Signal</th><th class="hide-sm">Chart entry / SL / TGT</th><th class="r">Result</th></tr>${s.signals.map(x => `<tr><td>${ist(x.time)}</td><td>${esc(x.label)}</td><td class="${x.side === "BUY" ? "up" : "down"}">${esc(x.plan.action)}${x.plan.strike ? " " + num(x.plan.strike, 0) : ""}${x.plan.premium ? ` @ ₹${num(x.plan.premium, 1)}` : ""}</td><td class="hide-sm">${num(x.futures.price, 0)} / ${num(x.futures.stop, 0)} / ${num(x.futures.target, 0)}</td><td class="r ${x.result ? (x.result.pnl >= 0 ? "up" : "down") : ""}">${x.result ? money(x.result.pnl) : "open"}</td></tr>`).join("")}</table>` : '<div class="empty">No signals yet today. The desk only signals on a fresh EMA crossover in the trend direction.</div>';
+  const verdictTag = v => v === "SKIP" ? '<span class="pill bad">SKIPPED</span>' : v === "CAREFUL" ? '<span class="pill warn">CAREFUL</span>' : '<span class="pill ok">BUY</span>';
+  $("signals").innerHTML = s.signals.length ? `<table><tr><th>Time</th><th>Instrument</th><th>Alert</th><th class="hide-sm">Why skipped / lots</th><th class="r">Result</th></tr>${s.signals.map(x => {
+    const skipped = x.plan.verdict === "SKIP";
+    const detail = skipped ? esc((x.plan.skip || [])[0] || "") : x.plan.lots ? `${x.plan.lots} lot${x.plan.lots > 1 ? "s" : ""} (${x.plan.qty} qty)` : "";
+    const result = x.result ? money(x.result.pnl) + (skipped ? " (paper only)" : "") : "open";
+    return `<tr class="${skipped ? "skipped" : ""}"><td>${ist(x.time)}</td><td>${esc(x.label)}</td><td>${verdictTag(x.plan.verdict)} <span class="${x.side === "BUY" ? "up" : "down"}">${esc(x.plan.action)}${x.plan.strike ? " " + num(x.plan.strike, 0) : ""}${x.plan.premium ? ` @ ₹${num(x.plan.premium, 1)}` : ""}</span></td><td class="hide-sm">${detail}</td><td class="r ${x.result ? (x.result.pnl >= 0 ? "up" : "down") : ""}">${result}</td></tr>`;
+  }).join("")}</table>` : '<div class="empty">No alerts yet today.</div>';
   renderResults(s);
   const latest = s.signals[0]?.id ?? "";
   if (seen !== null && latest && latest !== seen && alertsOn) {

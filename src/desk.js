@@ -231,7 +231,7 @@ export class Desk extends EventEmitter {
     this.signals.push(signal); this.signals = this.signals.slice(-50);
     const isOption = primary.kind === "OPTION";
     const trade = { id: signal.id, product: p.key, label: p.product.label, side: ev.side, kind: primary.kind, entryTime: ev.time,
-      futuresEntry: ev.price, stop: ev.stop, target: ev.target, multiplier: isOption ? primary.lotSize : p.multiplier, cost: money.costPerTrade,
+      futuresEntry: ev.price, stop: ev.stop, target: ev.target, multiplier: (isOption ? primary.lotSize : p.multiplier) * (primary.lots || 1), lots: primary.lots || 1, cost: money.costPerTrade,
       symbol: isOption ? primary.symbol : p.underlying.symbol, optionKey: isOption ? `${primary.exch}|${primary.token}` : null,
       entryPrice: isOption ? primary.premium : primary.kind === "FUTURES" ? ev.price : null, warnings: primary.warnings,
       verdict: primary.verdict, optionName: isOption ? optionName(p.product.label, primary) : null, delta: primary.delta ?? 0.5,

@@ -24,10 +24,12 @@ export function entryMessage({ label, side, plan, unit }) {
       `${plan.verdict === "CAREFUL" ? "🟡 BUY (be careful)" : "🟢 BUY NOW"} — ${name} ${kind}`,
       `(profit if ${name} goes ${what})`, "",
       `Buy:    ${optionName(label, plan)}`,
-      `Amount: 1 lot (${plan.lotSize} qty)`,
+      `Amount: ${plan.lots || 1} lot${(plan.lots || 1) > 1 ? "s" : ""} (${plan.qty ?? plan.lotSize} qty)`,
       plan.premium ? `Price:  about ${price(plan.premium)}  (total ≈ ${rupees(plan.outlay)})` : "Price:  check in Angel One",
+      plan.capital ? `Sized for your ${rupees(plan.capital)}${plan.capitalSource === "angel" ? " in Angel One" : ""}: max loss about ${rupees(plan.estLoss ?? 0)}` : null,
       "", "I'll message you when to sell.",
     ];
+    lines.splice(0, lines.length, ...lines.filter(x => x !== null));
     if (plan.noTarget && plan.premiumStop) lines.push("No fixed target — I'll tell you when the move ends.", `Sell for loss at ${price(plan.premiumStop)} if it goes wrong.`);
     else if (plan.premiumTarget && plan.premiumStop) lines.push("If you want to set it yourself:", `  Sell for profit at ${price(plan.premiumTarget)}`, `  Sell for loss at  ${price(plan.premiumStop)}`);
     if (plan.careful.length) lines.push("", ...plan.careful.map(s => `⚠️ ${s}`));
@@ -35,7 +37,7 @@ export function entryMessage({ label, side, plan, unit }) {
   }
   if (plan.kind === "FUTURES") {
     if (plan.verdict === "SKIP") return [`🚫 SKIP THIS ONE — ${name}`, "", ...plan.skip.map(s => `• ${s}`), "", "Don't trade. No action needed."].join("\n");
-    return [`${plan.verdict === "CAREFUL" ? "🟡" : "🟢"} ${up ? "BUY" : "SELL"} ${name} futures — 1 lot`, `(profit if ${name} goes ${what})`, "", "I'll message you when to exit.",
+    return [`${plan.verdict === "CAREFUL" ? "🟡" : "🟢"} ${up ? "BUY" : "SELL"} ${name} futures — ${plan.lots || 1} lot${(plan.lots || 1) > 1 ? "s" : ""}`, `(profit if ${name} goes ${what})`, "", "I'll message you when to exit.",
       ...plan.careful.map(s => `⚠️ ${s}`)].join("\n");
   }
   return `ℹ️ ${name} is starting to go ${what}. (No option available to trade.)`;

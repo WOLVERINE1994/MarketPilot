@@ -46,7 +46,8 @@ function setup(extraEnv = {}, contractRows = rows) {
   const feed = new FakeFeed(history);
   feed.contracts = async () => contractRows;
   feed.t = T0 + entryIndex * FIVE + 1000;
-  const config = readConfig({ PRODUCTS: "CRUDEOILM", MARKETPILOT_DATA_DIR: mkdtempSync(path.join(tmpdir(), "mp-")), ...extraEnv });
+  // MAX_LOTS=1 keeps these flow tests about one lot; lot sizing has its own test.
+  const config = readConfig({ PRODUCTS: "CRUDEOILM", MAX_LOTS: "1", MARKETPILOT_DATA_DIR: mkdtempSync(path.join(tmpdir(), "mp-")), ...extraEnv });
   const sent = [];
   const notifier = new Notifier({}, { log: () => {} });
   notifier.send = async text => { sent.push(text); return true; };

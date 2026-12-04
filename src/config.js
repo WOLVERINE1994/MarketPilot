@@ -101,6 +101,9 @@ function buildConfig(env) {
       // "2%" = percent of your money; a plain number = fixed rupees.
       maxLossPerTradePct: pct(env.MAX_LOSS_PER_TRADE, 2),
       maxLossPerTrade: pct(env.MAX_LOSS_PER_TRADE, 2) === null ? num(env.MAX_LOSS_PER_TRADE, 620) : null,
+      // The most one trade may use (premium paid), as a percent of your money; and a lot cap.
+      maxMoneyPerTradePct: pct(env.MAX_MONEY_PER_TRADE, 50) ?? 50,
+      maxLots: Math.max(1, Math.round(num(env.MAX_LOTS, 5))),
       dailyLossLimitPct: pct(env.DAILY_LOSS_LIMIT, 5),
       dailyLossLimit: pct(env.DAILY_LOSS_LIMIT, 5) === null ? num(env.DAILY_LOSS_LIMIT, 1500) : null,
       maxTradesPerDay: num(env.MAX_TRADES_PER_DAY, 4),

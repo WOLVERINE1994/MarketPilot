@@ -8,7 +8,8 @@ import { parseExpiry, istDay, istClock, istToMs } from "../src/time.js";
 import { parseFeedTime } from "../src/smartapi.js";
 import { selectContracts, pickOption, nearbyOptions } from "../src/contracts.js";
 import { planTrade } from "../src/risk.js";
-import { PRODUCTS, readConfig, productOverrides } from "../src/config.js";
+import { PRODUCTS, readConfig, productOverrides, resolveRisk } from "../src/config.js";
+import { entryMessage } from "../src/messages.js";
 
 test("TOTP matches the RFC 6238 SHA-1 test vectors", () => {
   const key = Buffer.from("12345678901234567890");
@@ -160,7 +161,7 @@ test("per-instrument settings from .env (e.g. SENSEX_TIMEFRAME) override the gen
 });
 
 test("money rules follow your live Angel One balance (CAPITAL=auto, percent limits)", async () => {
-  const { resolveRisk } = await import("../src/config.js");
+
   const auto = readConfig({});
   assert.equal(auto.risk.capital, 31000); assert.equal(auto.risk.maxLossPerTrade, 620); assert.equal(auto.risk.dailyLossLimit, 1550);
   const live = resolveRisk(auto.riskRules, 48250);
@@ -170,5 +171,19 @@ test("money rules follow your live Angel One balance (CAPITAL=auto, percent limi
   assert.deepEqual([still.capital, still.maxLossPerTrade, still.dailyLossLimit, still.capitalSource], [31000, 620, 1500, "settings"]);
   const plan = planTrade({ product: PRODUCTS.SILVERM, entry: { side: "BUY", price: 157000, stop: 156500, target: 158000 }, risk: { ...live, riskReward: 2 },
     option: { symbol: "S", token: "1", exch: "MCX", strike: 157000, type: "CE", tickSize: 0.5, expiry: "2026-12-28" }, premium: 9800 });
-  assert.equal(plan.verdict, "SKIP"); assert.match(plan.skip[0], /more than the ₹48,250 available in your account/);
+  assert.equal(plan.verdict, "SKIP"); assert.match(plan.skip[0], /One lot costs ₹49,000 — more than ₹24,125 \(the most your rule lets one trade use out of the ₹48,250 in your account\)/);
+});
+
+test("lot sizing: as many lots as your loss limit and half your money allow (max 5)", () => {
+  const rules = readConfig({}).riskRules, nifty = { symbol: "N", token: "1", exch: "NFO", strike: 26200, type: "CE", tickSize: 0.05, expiry: "2026-12-08" };
+  const entry = { side: "BUY", price: 26200, stop: 26180, target: 26240 }; // 20-point stop → premium stop ≈ 10 lower
+  const size = capital => planTrade({ product: PRODUCTS.NIFTY, multiplier: 65, entry, risk: { ...resolveRisk(rules, capital), riskReward: 2 }, option: nifty, premium: 120 });
+  // ₹31,000: loss limit ₹620 → (620-60)/650 = 0 by risk → 1 lot, careful; money allows 1 (15,500 / 7,800)
+  let p = size(31000); assert.deepEqual([p.lots, p.qty, p.verdict, p.sizing.byRisk, p.sizing.byMoney], [1, 65, "CAREFUL", 0, 1]);
+  // ₹1,00,000: risk (2000-60)/650 = 2, money 50,000/7,800 = 6 → 2 lots
+  p = size(100000); assert.deepEqual([p.lots, p.qty, p.outlay, p.estLoss, p.verdict], [2, 130, 15600, 1360, "BUY"]);
+  // ₹10,00,000: capped at MAX_LOTS 5
+  p = size(1000000); assert.equal(p.lots, 5);
+  const msg = entryMessage({ label: "Nifty 50", side: "BUY", plan: size(100000) });
+  assert.match(msg, /Amount: 2 lots \(130 qty\)/); assert.match(msg, /total ≈ ₹15,600/); assert.match(msg, /Sized for your ₹1,00,000 in Angel One: max loss about ₹1,360/);
 });

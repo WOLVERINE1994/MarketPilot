@@ -238,9 +238,15 @@ function renderMood(s) {
   const who = (x, side) => `<div class="wrow"><span class="nm">${esc(x.name)}</span><span class="cr ${side === "buy" ? "up" : "down"}">${cr(x.valueCr)}</span>
     <div class="wbar"><i style="width:${(x.valueCr / maxCr) * 100}%;background:${side === "buy" ? "#2ea043" : "#e5534b"}"></i></div>
     <span class="sub">price ${x.pct >= 0 ? "+" : ""}${num(x.pct)}% · positions ${x.oiPct == null ? "—" : (x.oiPct >= 0 ? "+" : "") + num(x.oiPct, 1) + "%"}</span></div>`;
-  const idx = (m.indices || []).map(i => `<div class="idx ${buSide(i.buildup)}"><b>${esc(i.name)}</b> <span class="${i.pct >= 0 ? "up" : "down"}" style="display:inline;font-size:13px">${i.pct >= 0 ? "+" : ""}${num(i.pct)}%</span>
-    <span>${i.buildup ? `${esc(BU_PLAIN[i.buildup])}${i.valueCr ? " · " + cr(i.valueCr) : ""}` : "positions: from tomorrow"}</span>
-    ${buSide(i.buildup) ? `<span style="color:var(--text);font-weight:600">👉 ${buSide(i.buildup) === "buy" ? "CALL (CE) side" : "PUT (PE) side"}</span>` : ""}</div>`).join("");
+  const mine = new Set((s.products || []).map(p => p.key));
+  const PARENT = { CRUDEOIL: ["CRUDEOIL", "CRUDEOILM"], SILVER: ["SILVER", "SILVERM", "SILVERMIC"], GOLD: ["GOLD", "GOLDM", "GOLDPETAL"], NATURALGAS: ["NATURALGAS", "NATGASMINI"] };
+  const tracked = i => (PARENT[i.name] ?? [i.name]).some(k => mine.has(k));
+  const NICE = { CRUDEOIL: "Crude Oil", SILVER: "Silver", GOLD: "Gold", NATURALGAS: "Natural Gas" };
+  const card = (i, com) => `<div class="idx ${buSide(i.buildup)}"><b>${esc(NICE[i.name] ?? i.name)}</b> <span class="${i.pct >= 0 ? "up" : "down"}" style="display:inline;font-size:13px">${i.pct >= 0 ? "+" : ""}${num(i.pct)}%</span>
+    <span>${i.buildup ? `${esc(BU_PLAIN[i.buildup])}${!com && i.valueCr >= 1 ? " · " + cr(i.valueCr) : i.oiPct != null ? ` · positions ${i.oiPct >= 0 ? "+" : ""}${num(i.oiPct, 1)}%` : ""}` : "big players: from tomorrow"}</span>
+    ${buSide(i.buildup) ? `<span style="color:var(--text);font-weight:600">👉 ${buSide(i.buildup) === "buy" ? "CALL (CE) side" : "PUT (PE) side"}</span>` : ""}</div>`;
+  const pick = list => { const t = (list || []).filter(tracked); return t.length ? t : []; };
+  const idx = pick(m.indices).map(i => card(i, false)).join(""), com = pick(m.commodities).map(i => card(i, true)).join("");
   el.innerHTML = `
     <div class="hero ${heroCls}">
       <small>Money flow · ${ist(m.time)}${m.fresh ? "" : " · market closed"}</small>
@@ -255,7 +261,9 @@ function renderMood(s) {
         <div class="tuglbl"><span class="up">Buying <b>${cr(f.buy)}</b></span><span class="down"><b>${cr(f.sell)}</b> Selling</span></div>
         <div class="tugsub"><span>new buying ${cr(f.newBuy)} · sellers leaving ${cr(f.cover)}</span><span style="text-align:right">new selling ${cr(f.newSell)} · buyers leaving ${cr(f.exit)}</span></div>
       </div>` : `<div style="font-size:12.5px;color:var(--muted)">💡 Big players' money (futures positions) shows from the second day the app runs. Until then the answer above uses how many stocks are rising or falling.</div>`}
-      ${idx ? `<div><div class="sect">Indexes</div><div class="idxrow">${idx}</div></div>` : ""}
+      ${idx ? `<div><div class="sect">Your indexes</div><div class="idxrow">${idx}</div></div>` : ""}
+      ${com ? `<div><div class="sect">Your commodities · big players in MCX futures</div><div class="idxrow">${com}</div></div>` : ""}
+      <details><summary>Stocks behind this (${m.total} F&amp;O stocks)</summary><div style="display:grid;gap:12px;margin-top:10px">
       <div><div class="sect">All ${m.total} F&amp;O stocks</div>
         <div class="breadth"><span class="up"><b>${m.up}</b> ↑</span><div class="moodbar"><i style="width:${pctUp}%;background:var(--green)"></i><i style="width:${100 - pctUp - pctDown}%;background:#30363d"></i><i style="width:${pctDown}%;background:var(--red)"></i></div><span class="down"><b>${m.down}</b> ↓</span></div></div>
       ${hasFlow ? `<div class="who">
@@ -265,8 +273,9 @@ function renderMood(s) {
         <div><h4 class="b">Rising most</h4>${(m.topUp || []).slice(0, 5).map(x => `<div class="wrow"><span class="nm">${esc(x.name)}</span><span class="cr up">+${num(x.pct)}%</span></div>`).join("")}</div>
         <div><h4 class="s">Falling most</h4>${(m.topDown || []).slice(0, 5).map(x => `<div class="wrow"><span class="nm">${esc(x.name)}</span><span class="cr down">${num(x.pct)}%</span></div>`).join("")}</div>
       </div>`}
+      </div></details>
       <details><summary>What does this mean?</summary>
-        <p>Big players (funds, FIIs) trade futures. When a stock's price goes up <i>and</i> more futures positions are opened, someone big is <b>buying</b>. Price down with more positions opened means big <b>selling</b>. The ₹ crore is the value of positions opened or closed today. The top answer combines this with the Nifty/Sensex futures and how many stocks are rising.</p>
+        <p>Big players (funds, FIIs) trade futures. When a stock's price goes up <i>and</i> more futures positions are opened, someone big is <b>buying</b>. Price down with more positions opened means big <b>selling</b>. The ₹ crore is the value of positions opened or closed today. The top answer (for Nifty / Sensex) combines this with the index futures and how many stocks are rising. Commodity cards use the big MCX contracts (Crude Oil, Silver), which the mini contracts follow. Commodity cards keep updating until 11:30 pm.</p>
       </details>
     </div>`;
 }

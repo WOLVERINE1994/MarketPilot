@@ -90,3 +90,30 @@ test("F&O universe also includes Nifty and Sensex futures", () => {
   ];
   assert.deepEqual(buildFnoUniverse(rows, "2026-12-28").map(u => [u.name, u.index, u.fut.exch]), [["NIFTY", true, "NFO"], ["SENSEX", true, "BFO"]]);
 });
+
+test("commodities: big MCX contracts tracked until night, matched to the mini you trade, and shown in alerts", async () => {
+  const rows = [{ exch_seg: "MCX", instrumenttype: "FUTCOM", name: "CRUDEOIL", symbol: "CRUDEOIL19JAN27FUT", token: "8", expiry: "19JAN2027", lotsize: "100" },
+    { exch_seg: "MCX", instrumenttype: "FUTCOM", name: "CRUDEOILM", symbol: "CRUDEOILM19JAN27FUT", token: "9", expiry: "19JAN2027", lotsize: "10" }];
+  assert.deepEqual(buildFnoUniverse(rows, "2026-12-28").map(u => [u.name, u.commodity]), [["CRUDEOIL", true]]);
+  const dir = mkdtempSync(path.join(tmpdir(), "mood-"));
+  let t = istToMs("2026-12-28", "11:00"), crude = { ltp: 5300, prevClose: 5200, oi: 12000 };
+  const u = [{ name: "A", eq: { exch: "NSE", token: "e0" }, fut: { exch: "NFO", token: "f0" } }, { name: "CRUDEOIL", commodity: true, fut: { exch: "MCX", token: "c0" } }];
+  let quoted = [];
+  const source = { universe: async () => u, previousOi: async () => ({ f0: 1000, c0: 10000 }),
+    quotes: async insts => { quoted = insts.map(i => i.token); return new Map(insts.map(i => [`${i.exch}|${i.token}`, i.token === "c0" ? crude : i.exch === "NSE" ? { ltp: 101, prevClose: 100 } : { oi: 1100 }])); } };
+  const m = new MoodTracker(source, { dataDir: dir, now: () => t, commodities: true });
+  await m.refresh();
+  assert.equal(m.mood.commodities[0].buildup, "Long build-up");
+  assert.equal(m.mood.commodities[0].valueCr, 1.06); // 2000 more × ₹5,300
+  assert.equal(m.commodity("CRUDEOILM").name, "CRUDEOIL");
+  // Evening: NSE closed, crude still updates (and only crude is asked for).
+  t = istToMs("2026-12-28", "20:00"); crude = { ltp: 5150, prevClose: 5200, oi: 13000 };
+  await m.refresh();
+  assert.deepEqual(quoted, ["c0"]);
+  assert.equal(m.commodity("CRUDEOILM").buildup, "Short build-up");
+  assert.equal(m.mood.total, 1); assert.equal(m.fresh(), null); // stock mood not used for evening alerts
+  const { entryMessage } = await import("../src/messages.js");
+  const msg = entryMessage({ label: "Crude Oil Mini", side: "BUY", unit: "barrel", commodityFlow: m.commodity("CRUDEOILM"),
+    plan: { kind: "FUTURES", verdict: "BUY", lots: 1, careful: [], skip: [] } });
+  assert.match(msg, /⚠️ Big money is on the other side: in CRUDEOIL futures big players are selling/);
+});

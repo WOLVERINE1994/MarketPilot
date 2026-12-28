@@ -20,7 +20,14 @@ const moodLine = (mood, side) => {
   return v.side === want ? `${line}\n💰 Big money agrees: ${v.headline.toLowerCase()}` : `${line}\n⚠️ Big money is on the other side (${v.headline.toLowerCase()}). Keep it small.`;
 };
 
-export function entryMessage({ label, side, plan, unit, mood = null }) {
+const BIG = { "Long build-up": "big players are buying", "Short covering": "sellers are running away", "Short build-up": "big players are selling", "Long unwinding": "buyers are running away" };
+const commodityLine = (row, side) => {
+  if (!row?.buildup) return null;
+  const bullish = /Long build|covering/.test(row.buildup), agree = bullish === (side === "BUY");
+  return agree ? `💰 Big money agrees: in ${row.name} futures ${BIG[row.buildup]}.` : `⚠️ Big money is on the other side: in ${row.name} futures ${BIG[row.buildup]}. Keep it small.`;
+};
+
+export function entryMessage({ label, side, plan, unit, mood = null, commodityFlow = null }) {
   const up = side === "BUY", what = up ? "UP" : "DOWN";
   const name = short(label);
   if (plan.kind === "OPTION") {
@@ -36,6 +43,7 @@ export function entryMessage({ label, side, plan, unit, mood = null }) {
       plan.premium ? `Price:  about ${price(plan.premium)}  (total ≈ ${rupees(plan.outlay)})` : "Price:  check in Angel One",
       plan.capital ? `Sized for your ${rupees(plan.capital)}${plan.capitalSource === "angel" ? " in Angel One" : ""}: max loss about ${rupees(plan.estLoss ?? 0)}` : null,
       moodLine(mood, side),
+      commodityLine(commodityFlow, side),
       "", "I'll message you when to sell.",
     ];
     lines.splice(0, lines.length, ...lines.filter(x => x !== null));
@@ -46,7 +54,7 @@ export function entryMessage({ label, side, plan, unit, mood = null }) {
   }
   if (plan.kind === "FUTURES") {
     if (plan.verdict === "SKIP") return [`🚫 SKIP THIS ONE — ${name}`, "", ...plan.skip.map(s => `• ${s}`), "", "Don't trade. No action needed."].join("\n");
-    return [`${plan.verdict === "CAREFUL" ? "🟡" : "🟢"} ${up ? "BUY" : "SELL"} ${name} futures — ${plan.lots || 1} lot${(plan.lots || 1) > 1 ? "s" : ""}`, `(profit if ${name} goes ${what})`, "", "I'll message you when to exit.",
+    return [`${plan.verdict === "CAREFUL" ? "🟡" : "🟢"} ${up ? "BUY" : "SELL"} ${name} futures — ${plan.lots || 1} lot${(plan.lots || 1) > 1 ? "s" : ""}`, `(profit if ${name} goes ${what})`, ...(commodityLine(commodityFlow, side) ? [commodityLine(commodityFlow, side)] : []), "", "I'll message you when to exit.",
       ...plan.careful.map(s => `⚠️ ${s}`)].join("\n");
   }
   return `ℹ️ ${name} is starting to go ${what}. (No option available to trade.)`;

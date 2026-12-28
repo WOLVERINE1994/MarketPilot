@@ -73,12 +73,14 @@ export function moodBlocks(side, mood) {
  * optional oiBuildup(datatype) -> [{ symbol, token, pct, oiChange }].
  */
 export class MoodTracker {
-  constructor(source, { dataDir, threshold = 20, everyMs = 180000, now = () => Date.now() } = {}) {
-    Object.assign(this, { source, dataDir, threshold, everyMs, now });
+  constructor(source, { dataDir, threshold = 20, everyMs = 180000, now = () => Date.now(), commodities = false } = {}) {
+    Object.assign(this, { source, dataDir, threshold, everyMs, now, commodities });
     this.mood = null; this.loading = false; this.buildupApi = true;
   }
 
-  inSession(t = this.now()) { const m = istMinutes(t); return m >= hhmmToMinutes("09:15") && m <= hhmmToMinutes("15:35"); }
+  nseOpen(t = this.now()) { const m = istMinutes(t); return m >= hhmmToMinutes("09:15") && m <= hhmmToMinutes("15:35"); }
+  mcxOpen(t = this.now()) { const m = istMinutes(t); return this.commodities && m >= hhmmToMinutes("09:00") && m <= hhmmToMinutes("23:35"); }
+  inSession(t = this.now()) { return this.nseOpen(t) || this.mcxOpen(t); }
 
   /** Yesterday's closing open interest per future token, saved by us (used when Angel's build-up list isn't available). */
   prevOiFile(day) { return path.join(this.dataDir, `fno-oi-${day}.json`); }
@@ -96,7 +98,10 @@ export class MoodTracker {
     this.loading = true;
     try {
       this.universe ??= await this.source.universe();
-      const u = this.universe, day = istDay(t);
+      const day = istDay(t);
+      // After NSE closes only the commodities move: keep the day's stock and index picture as it was.
+      const comOnly = !force && !this.nseOpen(t) && this.mood && istDay(this.mood.time) === day;
+      const u = comOnly ? this.universe.filter(s => s.commodity) : this.universe;
       const q = await this.source.quotes([...u.filter(s => s.eq).map(s => s.eq), ...u.map(s => s.fut)]);
       if (this.prevOi?.day !== day) this.prevOi = { day, oi: this.source.previousOi ? await this.source.previousOi() : this.loadPrevOi(day) };
       // Angel One's ready-made build-up lists (if the API answers); otherwise our own OI comparison.
@@ -108,7 +113,7 @@ export class MoodTracker {
           }
         } catch { this.buildupApi = false; } // fall back to our own OI comparison for the rest of the run
       }
-      const stocks = [], indices = [], oiNow = {};
+      const stocks = [], indices = [], commodities = [], oiNow = { ...(comOnly ? this.oiSaved : {}) };
       for (const s of u) {
         const eq = s.eq ? q.get(`${s.eq.exch}|${s.eq.token}`) : null, fut = q.get(`${s.fut.exch}|${s.fut.token}`);
         const px = s.eq ? eq : fut; // an index has no share: its future's price tells the move
@@ -128,24 +133,33 @@ export class MoodTracker {
         const futPx = fut?.ltp || px.ltp;
         const valueCr = buildup && oiChange != null ? Math.round((Math.abs(oiChange) * futPx) / 1e5) / 100 : 0;
         const row = { name: s.name, ltp: px.ltp, pct: Math.round(pct * 100) / 100, oiPct: oiPct == null ? null : Math.round(oiPct * 10) / 10, buildup, valueCr };
-        (s.index ? indices : stocks).push(row);
+        (s.commodity ? commodities : s.index ? indices : stocks).push(row);
       }
       // Save today's OI so tomorrow can compare against it.
+      this.oiSaved = oiNow;
       if (Object.keys(oiNow).length && this.dataDir && !this.source.previousOi) { mkdirSync(this.dataDir, { recursive: true }); writeFileSync(this.prevOiFile(day), JSON.stringify(oiNow)); }
+      if (comOnly) { this.mood = { ...this.mood, time: t, commodities }; return this.mood; }
       const b = breadth(stocks.map(s => s.pct), this.threshold);
       const counts = Object.fromEntries(BUILDUPS.map(k => [k, stocks.filter(s => s.buildup === k).length]));
       const sorted = [...stocks].sort((a, c) => c.pct - a.pct);
       const flow = moneyFlow(stocks);
       const byMoney = type => stocks.filter(s => s.buildup === type).sort((a, c) => c.valueCr - a.valueCr).slice(0, 8);
       this.mood = { ...b, time: t, counts, topUp: sorted.slice(0, 8), topDown: sorted.slice(-8).reverse(), buildupSource: api.size ? "angel" : "own",
-        flow, indices, focusBuy: byMoney("Long build-up"), focusSell: byMoney("Short build-up") };
+        flow, indices, commodities, focusBuy: byMoney("Long build-up"), focusSell: byMoney("Short build-up") };
       this.mood.verdict = verdict(this.mood, this.threshold);
       return this.mood;
     } finally { this.loading = false; }
   }
 
-  /** The mood if it is recent enough to act on (within 10 minutes, today). */
-  fresh(t = this.now()) { return this.mood && t - this.mood.time < 600000 && istDay(this.mood.time) === istDay(t) ? this.mood : null; }
+  /** The stock-market mood if it is recent enough to act on (within 10 minutes, today, NSE open). */
+  fresh(t = this.now()) { return this.mood && this.nseOpen(t) && t - this.mood.time < 600000 && istDay(this.mood.time) === istDay(t) ? this.mood : null; }
+
+  /** Big players' positions in the commodity behind a product (Crude Oil Mini → Crude Oil), if recent. */
+  commodity(productKey, t = this.now()) {
+    const name = { CRUDEOILM: "CRUDEOIL", SILVERM: "SILVER", SILVERMIC: "SILVER", GOLDM: "GOLD", GOLDPETAL: "GOLD", NATGASMINI: "NATURALGAS" }[productKey] ?? productKey;
+    if (!this.mood || t - this.mood.time > 600000 || istDay(this.mood.time) !== istDay(t)) return null;
+    return this.mood.commodities?.find(c => c.name === name && c.buildup) ?? null;
+  }
 }
 
 /**

@@ -33,9 +33,10 @@ export class Desk extends EventEmitter {
     this.status = { feed: "starting", lastTick: null, message: "" };
     // Market Mood needs an index product and a feed that can list F&O stocks.
     const hasIndex = config.products.some(k => PRODUCTS[k]?.kind === "INDEX");
-    this.moodTracker = config.marketMood && hasIndex && feed.universe
+    const hasCommodity = config.products.some(k => PRODUCTS[k]?.kind === "COMMODITY");
+    this.moodTracker = config.marketMood && (hasIndex || hasCommodity) && feed.universe
       ? new MoodTracker({ universe: () => feed.universe(), quotes: i => feed.quotes(i), oiBuildup: feed.oiBuildup ? t => feed.oiBuildup(t) : null, ...(feed.previousOi ? { previousOi: () => feed.previousOi() } : {}) },
-        { dataDir: config.dataDir, threshold: config.moodThreshold, now: () => this.now() })
+        { dataDir: config.dataDir, threshold: config.moodThreshold, now: () => this.now(), commodities: hasCommodity })
       : null;
   }
 
@@ -223,6 +224,7 @@ export class Desk extends EventEmitter {
       }
     }
     const mood = p.product.kind === "INDEX" ? this.moodTracker?.fresh() ?? null : null;
+    const commodityFlow = p.product.kind === "COMMODITY" ? this.moodTracker?.commodity(p.product.key) ?? null : null;
     const risk = { ...money, riskReward: p.settings.riskReward }; // your live money + per-instrument target (e.g. SENSEX_RISK_REWARD)
     const futuresPlan = p.product.futures ? planTrade({ product: p.product, multiplier: p.multiplier, entry: ev, risk, day, extraSkip }) : null;
     let optionPlan = null;
@@ -252,7 +254,7 @@ export class Desk extends EventEmitter {
     this.open.push(trade);
     this.journal?.saveOpen(this.open);
     this.journal?.append({ record: "SIGNAL", ...signal });
-    await this.notifier?.send(entryMessage({ label: p.product.label, side: ev.side, plan: primary, unit: p.product.unit, mood }));
+    await this.notifier?.send(entryMessage({ label: p.product.label, side: ev.side, plan: primary, unit: p.product.unit, mood, commodityFlow }));
   }
 
   async exit(p, ev) {

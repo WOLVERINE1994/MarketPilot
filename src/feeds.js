@@ -140,8 +140,12 @@ export class DemoFeed {
         beta: 0.6 + this.rand() * 0.8, own: (this.rand() - 0.5) * 2.4, prevClose: 500 + this.rand() * 3000, oi0: 1e6 * (1 + this.rand()), oiDir: this.rand() < 0.7 ? 1 : -1 }));
       // Index futures (no share of their own): they follow the demo index.
       this.indexFuts = ["NIFTY", "SENSEX"].filter(n => this.state[n]).map((name, i) => ({ name, index: true, fut: { exch: DEMO[name].optExch, token: String(980000 + i), symbol: `${name}FUT`, expiry: "2026-12-29", lotSize: DEMO[name].lot }, oi0: 1.5e7, oiDir: 1 }));
+      // Big MCX contracts follow the demo minis.
+      for (const [name, mini] of [["CRUDEOIL", "CRUDEOILM"], ["SILVER", "SILVERM"]]) {
+        if (this.state[mini]) this.indexFuts.push({ name, commodity: true, mini, fut: { exch: "MCX", token: String(985000 + this.indexFuts.length), symbol: `${name}FUT`, expiry: "2027-01-19", lotSize: 100 }, oi0: 2e4, oiDir: this.rand() < 0.5 ? 1 : -1 });
+      }
     }
-    return [...this.indexFuts.map(({ name, index, fut }) => ({ name, index, fut })), ...this.stocks.map(({ name, eq, fut }) => ({ name, eq, fut }))];
+    return [...this.indexFuts.map(({ name, index, commodity, fut }) => ({ name, ...(index ? { index } : { commodity }), fut })), ...this.stocks.map(({ name, eq, fut }) => ({ name, eq, fut }))];
   }
   /** Yesterday's open interest per future (the real app saves this itself each day). */
   async previousOi() { return Object.fromEntries([...(this.stocks ?? []), ...(this.indexFuts ?? [])].map(s => [s.fut.token, s.oi0])); }
@@ -149,8 +153,8 @@ export class DemoFeed {
     const [exch, token] = key.split("|");
     const f = this.indexFuts?.find(x => `${x.fut.exch}|${x.fut.token}` === key);
     if (f) {
-      const st = this.state[f.name], d = DEMO[f.name], pct = (st.price / d.start - 1) * 100;
-      return { key, exch, token, ltp: Math.round(st.price * 1.002 * 20) / 20, prevClose: Math.round(d.start * 1.002 * 20) / 20, oi: Math.round(f.oi0 * (1 + Math.abs(pct) / 50)), time: now };
+      const src = f.mini ?? f.name, st = this.state[src], d = DEMO[src], pct = (st.price / d.start - 1) * 100;
+      return { key, exch, token, ltp: Math.round(st.price * 1.002 * 20) / 20, prevClose: Math.round(d.start * 1.002 * 20) / 20, oi: Math.round(f.oi0 * (1 + (f.oiDir * (0.3 + Math.abs(pct))) / 50)), time: now };
     }
     const s = this.stocks?.find(x => `NSE|${x.eq.token}` === key || `NFO|${x.fut.token}` === key);
     if (!s) return null;

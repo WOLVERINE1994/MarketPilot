@@ -188,19 +188,24 @@ export class SmartApiClient {
 export function buildFnoUniverse(rows, today) {
   const futs = new Map(), idx = new Map();
   const INDEX = { NFO: ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"], BFO: ["SENSEX", "BANKEX"] };
+  // Big MCX contracts (where big players trade; the minis follow them).
+  const COMMODITY = ["CRUDEOIL", "SILVER", "GOLD", "NATURALGAS"];
+  const com = new Map();
   for (const r of rows) {
-    const isIdx = r.instrumenttype === "FUTIDX" && INDEX[r.exch_seg]?.includes(r.name);
+    const isCom = r.exch_seg === "MCX" && r.instrumenttype === "FUTCOM" && COMMODITY.includes(r.name);
+    const isIdx = isCom || (r.instrumenttype === "FUTIDX" && INDEX[r.exch_seg]?.includes(r.name));
     if (!isIdx && (r.exch_seg !== "NFO" || r.instrumenttype !== "FUTSTK")) continue;
     const m = /^(\d{2})([A-Z]{3})(\d{4})$/.exec(r.expiry ?? "");
     if (!m) continue;
     const expiry = `${m[3]}-${String(["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"].indexOf(m[2]) + 1).padStart(2, "0")}-${m[1]}`;
     if (expiry < today) continue;
-    const map = isIdx ? idx : futs, cur = map.get(r.name);
+    const map = isCom ? com : isIdx ? idx : futs, cur = map.get(r.name);
     if (!cur || expiry < cur.expiry) map.set(r.name, { exch: r.exch_seg, token: String(r.token), symbol: r.symbol, expiry, lotSize: Number(r.lotsize) });
   }
   const eq = new Map(rows.filter(r => r.exch_seg === "NSE" && /-EQ$/.test(r.symbol)).map(r => [r.symbol.replace(/-EQ$/, ""), { exch: "NSE", token: String(r.token), symbol: r.symbol }]));
   return [
     ...[...idx.entries()].map(([name, fut]) => ({ name, index: true, fut })),
+    ...[...com.entries()].map(([name, fut]) => ({ name, commodity: true, fut })),
     ...[...futs.entries()].filter(([name]) => eq.has(name)).map(([name, fut]) => ({ name, eq: eq.get(name), fut })).sort((a, b) => a.name.localeCompare(b.name)),
   ];
 }

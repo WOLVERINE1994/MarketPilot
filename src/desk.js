@@ -7,6 +7,7 @@ import { planTrade } from "./risk.js";
 import { istDay, istClock } from "./time.js";
 import { summarizeDays, tradesOfDay, tradesCsv, dayReport } from "./history.js";
 import { entryMessage, exitMessage, trailMessage, optionName } from "./messages.js";
+import { MoodTracker, moodBlocks } from "./mood.js";
 
 const fmt = n => (n == null ? "—" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 }));
 const rupees = n => `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -30,6 +31,12 @@ export class Desk extends EventEmitter {
     this.closed = journal?.closedTrades() ?? [];
     this.signals = [];         // recent signals (newest last)
     this.status = { feed: "starting", lastTick: null, message: "" };
+    // Market Mood needs an index product and a feed that can list F&O stocks.
+    const hasIndex = config.products.some(k => PRODUCTS[k]?.kind === "INDEX");
+    this.moodTracker = config.marketMood && hasIndex && feed.universe
+      ? new MoodTracker({ universe: () => feed.universe(), quotes: i => feed.quotes(i), oiBuildup: feed.oiBuildup ? t => feed.oiBuildup(t) : null },
+        { dataDir: config.dataDir, threshold: config.moodThreshold, now: () => this.now() })
+      : null;
   }
 
   now() { return this.feed.now ? this.feed.now() : Date.now(); }
@@ -133,6 +140,7 @@ export class Desk extends EventEmitter {
     const now = this.now();
     this.dailyReport(now).catch(() => {});
     this.refreshFunds().catch(() => {});
+    this.moodTracker?.refresh().then(m => { if (m && m !== this.lastMood) { this.lastMood = m; this.emit("update"); } }).catch(e => { if (!this.moodWarned) { this.moodWarned = true; this.notice(`Market Mood couldn't load (${e.message}). Alerts still work.`); } });
     for (const p of this.products.values()) p.builder.flush(now);
     if (!this.lastHistoryRetry || now - this.lastHistoryRetry > 120000) { this.lastHistoryRetry = now; this.retryHistory(); }
     if (!this.lastOptionRefresh || now - this.lastOptionRefresh > 60000) {
@@ -209,7 +217,12 @@ export class Desk extends EventEmitter {
     if (p.product.kind === "INDEX") {
       const other = this.open.find(t => t.verdict !== "SKIP" && PRODUCTS[t.product]?.kind === "INDEX");
       if (other) extraSkip.push(`You already have a ${other.label.replace(/ 50$/, "")} trade open. Indices move together, so one index trade at a time is enough.`);
+      if (cfg.moodFilter) {
+        const block = moodBlocks(ev.side, this.moodTracker?.fresh());
+        if (block) extraSkip.push(block);
+      }
     }
+    const mood = p.product.kind === "INDEX" ? this.moodTracker?.fresh() ?? null : null;
     const risk = { ...money, riskReward: p.settings.riskReward }; // your live money + per-instrument target (e.g. SENSEX_RISK_REWARD)
     const futuresPlan = p.product.futures ? planTrade({ product: p.product, multiplier: p.multiplier, entry: ev, risk, day, extraSkip }) : null;
     let optionPlan = null;
@@ -239,7 +252,7 @@ export class Desk extends EventEmitter {
     this.open.push(trade);
     this.journal?.saveOpen(this.open);
     this.journal?.append({ record: "SIGNAL", ...signal });
-    await this.notifier?.send(entryMessage({ label: p.product.label, side: ev.side, plan: primary, unit: p.product.unit }));
+    await this.notifier?.send(entryMessage({ label: p.product.label, side: ev.side, plan: primary, unit: p.product.unit, mood }));
   }
 
   async exit(p, ev) {
@@ -308,6 +321,7 @@ export class Desk extends EventEmitter {
     const day = this.dayStats();
     const fresh = this.status.messageAt && Date.now() - this.status.messageAt < 120000;
     return { now, feed: { ...this.status, message: fresh ? this.status.message : "", ageSeconds: this.status.lastTick ? Math.round((now - this.status.lastTick) / 1000 / (this.feed.speed || 1)) : null },
+      mood: this.moodTracker?.mood ? { ...this.moodTracker.mood, fresh: !!this.moodTracker.fresh(), filter: this.config.moodFilter } : null,
       funds: this.funds ? { available: this.funds.available, time: this.funds.time } : null,
       config: { risk: this.risk(), strategy: this.config.strategy, optionStrike: this.config.optionStrike, telegram: !!this.notifier?.telegram },
       day, products, signals: this.signals.slice(-20).reverse(), today: istDay(now),

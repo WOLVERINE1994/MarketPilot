@@ -140,6 +140,11 @@ function buildConfig(env) {
     },
     // Skip options on their expiry day (default): expiry-day premiums decay extremely fast.
     skipExpiryDay: !/^(0|false|no)$/i.test(env.SKIP_EXPIRY_DAY ?? ""),
+    // Market Mood (all F&O stocks): shown on the dashboard; MOOD_FILTER=true also skips index
+    // alerts that go against it (a CALL when most stocks fall, a PUT when most rise).
+    marketMood: !/^(0|false|no)$/i.test(env.MARKET_MOOD ?? ""),
+    moodFilter: /^(1|true|yes)$/i.test(env.MOOD_FILTER ?? ""),
+    moodThreshold: num(env.MOOD_THRESHOLD, 20),
     // End-of-day paper report to Telegram (IST). Empty = off.
     dailyReport: env.DAILY_REPORT === "" ? "" : time(env.DAILY_REPORT, "23:20"),
     // Crude can be traded as Mini futures or as CE/PE; silver is always CE/PE.

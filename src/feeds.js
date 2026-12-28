@@ -24,6 +24,8 @@ export class AngelFeed {
   history(inst, from, to) { return this.client.candles(inst, from, to); }
   quotes(instruments) { return this.client.quotes(instruments); }
   funds() { return this.client.funds(); }
+  universe() { return this.client.fnoUniverse(); }
+  oiBuildup(type) { return this.client.oiBuildup(type); }
   subscribe(keys) { keys.forEach(k => this.keys.add(k)); this.stream.subscribe(keys); }
 
   attach(desk) {
@@ -129,9 +131,29 @@ export class DemoFeed {
     const [exch, token] = key.split("|");
     return { key, exch, token, ltp, bid: r(Math.max(m.tick, ltp - spread / 2)), ask: r(ltp + spread / 2), time: now, volume: 1000, oi: 5000 };
   }
+  /** Simulated F&O stocks for Market Mood: each follows the Nifty demo trend plus its own drift. */
+  async universe() {
+    if (!this.stocks) {
+      const names = ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS", "SBIN", "AXISBANK", "LT", "ITC", "KOTAKBANK", "BHARTIARTL", "MARUTI", "TATAMOTORS", "SUNPHARMA", "TITAN", "BAJFINANCE", "HCLTECH", "WIPRO", "ONGC", "NTPC",
+        "POWERGRID", "COALINDIA", "ADANIPORTS", "ULTRACEMCO", "NESTLEIND", "TATASTEEL", "JSWSTEEL", "HINDALCO", "CIPLA", "DRREDDY", "FORTIS", "TATAELXSI", "CROMPTON", "ICICIGI", "UNOMINDA", "DLF", "BEL", "HAL", "IRCTC", "PIDILITIND"];
+      this.stocks = names.map((name, i) => ({ name, eq: { exch: "NSE", token: String(960000 + i), symbol: `${name}-EQ` }, fut: { exch: "NFO", token: String(970000 + i), symbol: `${name}FUT`, expiry: "2026-12-29", lotSize: 500 },
+        beta: 0.6 + this.rand() * 0.8, own: (this.rand() - 0.5) * 2.4, prevClose: 500 + this.rand() * 3000, oi0: 1e6 * (1 + this.rand()) }));
+    }
+    return this.stocks.map(({ name, eq, fut }) => ({ name, eq, fut }));
+  }
+  stockQuote(key, now) {
+    const s = this.stocks?.find(x => `NSE|${x.eq.token}` === key || `NFO|${x.fut.token}` === key);
+    if (!s) return null;
+    const market = (this.state.NIFTY.price / DEMO.NIFTY.start - 1) * 100;
+    const pct = s.beta * market + s.own * 0.3;
+    const ltp = Math.round(s.prevClose * (1 + pct / 100) * 20) / 20;
+    const [exch, token] = key.split("|");
+    return { key, exch, token, ltp, prevClose: s.prevClose, oi: Math.round(s.oi0 * (1 + (Math.abs(pct) * (s.own > 0 ? 1 : -1)) / 100)), time: now };
+  }
+  async oiBuildup() { throw new Error("not available in demo"); }
   async quotes(instruments) {
     const now = this.now(), out = new Map();
-    for (const inst of instruments) { const q = this.optionQuote(`${inst.exch}|${inst.token}`, now); if (q) out.set(q.key, q); }
+    for (const inst of instruments) { const k = `${inst.exch}|${inst.token}`; const q = this.optionQuote(k, now) ?? this.stockQuote(k, now); if (q) out.set(q.key, q); }
     return out;
   }
   attach(desk) {

@@ -49,6 +49,10 @@
   .panel h3 { margin:0 0 8px; font-size:15px; display:flex; gap:8px; align-items:center; } .panel h3 a { margin-left:auto; font-size:12px; color:var(--blue); font-weight:500; }
   table { width:100%; border-collapse:collapse; font-size:13px; } th, td { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); } th { color:var(--muted); font-weight:500; font-size:12px; }
   td.r, th.r { text-align:right; }
+  .moodbar { display:flex; height:10px; border-radius:6px; overflow:hidden; background:#21262d; margin:8px 0 6px; } .moodbar i { display:block; }
+  .moodcols { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:8px; } .moodcols h4 { margin:0 0 4px; font-size:12px; color:var(--muted); font-weight:500; }
+  .mrow { display:flex; justify-content:space-between; font-size:13px; padding:3px 0; border-bottom:1px solid var(--line); } .mrow small { color:var(--muted); }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
   .tabs { margin-left:auto; display:flex; gap:6px; } .tabs button.on { background:var(--blue); border-color:var(--blue); color:#fff; }
   .daysum { display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13px; color:var(--muted); margin:2px 0 8px; } .daysum b { color:var(--text); }
   tr.skipped td { opacity:.55; }
@@ -78,6 +82,7 @@
     <div class="kpi"><span>Trades today</span><b id="trades">—</b></div>
     <div class="kpi"><span>Daily loss limit left</span><b id="dailyleft">—</b></div>
   </section>
+  <section class="panel" id="moodpanel" hidden></section>
   <nav class="watch" id="watch"></nav>
   <section class="grid" id="products"></section>
   <section class="panel"><h3>Signals</h3><div id="signals"></div></section>
@@ -166,6 +171,7 @@ function render(s) {
   $("maxloss").textContent = `Max loss per trade ${money(s.config.risk.maxLossPerTrade)}`;
   const left = s.config.risk.dailyLossLimit + Math.min(0, s.day.pnl);
   $("dailyleft").textContent = money(Math.max(0, left)); $("dailyleft").className = left <= 0 ? "down" : "";
+  renderMood(s);
   $("watch").innerHTML = s.products.map(p => {
     const o = p.open, cls = o ? (o.side === "BUY" ? "buy" : "sell") : "";
     const tag = o ? (o.kind === "OPTION" ? `HOLD ${o.symbol.slice(-2)}` : `HOLD ${o.side}`) : p.status.ready ? (p.status.trend === "UPTREND" ? "▲ up" : p.status.trend === "DOWNTREND" ? "▼ down" : "– flat") : "…";
@@ -186,6 +192,23 @@ function render(s) {
     if ("Notification" in window && Notification.permission === "granted") new Notification(`${x.label}: ${x.plan.action}${x.plan.strike ? " " + x.plan.strike : ""}`, { body: `${x.futures.symbol} ${num(x.futures.price, 0)} · SL ${num(x.futures.stop, 0)} · Target ${num(x.futures.target, 0)}` });
   }
   seen = latest;
+}
+
+// ---- Market Mood ----
+const SHORT_BU = { "Long build-up": "Long build-up", "Short covering": "Short covering", "Short build-up": "Short build-up", "Long unwinding": "Long unwinding" };
+function renderMood(s) {
+  const m = s.mood, el = $("moodpanel");
+  if (!m) { el.hidden = true; return; }
+  el.hidden = false;
+  const tag = m.label === "BULLISH" ? '<span class="pill ok">BULLISH — most stocks rising</span>' : m.label === "BEARISH" ? '<span class="pill bad">BEARISH — most stocks falling</span>' : '<span class="pill">MIXED</span>';
+  const pctUp = m.total ? (m.up / m.total) * 100 : 0, pctDown = m.total ? (m.down / m.total) * 100 : 0;
+  const row = x => `<div class="mrow"><span>${esc(x.name)} ${x.buildup ? `<small>${esc(SHORT_BU[x.buildup])}</small>` : ""}</span><span class="${x.pct >= 0 ? "up" : "down"}">${x.pct >= 0 ? "+" : ""}${num(x.pct)}%</span></div>`;
+  const chips = Object.entries(m.counts || {}).filter(([, n]) => n > 0).map(([k, n]) => `<span class="pill ${/Long build|covering/.test(k) ? "ok" : "bad"}">${esc(k)} ${n}</span>`).join("");
+  el.innerHTML = `<h3>Market mood <small style="color:var(--muted);font-weight:400">· ${m.total} F&amp;O stocks · ${ist(m.time)}${m.fresh ? "" : " (market closed)"}</small><span style="margin-left:auto">${tag}</span></h3>
+    <div class="moodbar"><i style="width:${pctUp}%;background:var(--green)"></i><i style="width:${100 - pctUp - pctDown}%;background:#30363d"></i><i style="width:${pctDown}%;background:var(--red)"></i></div>
+    <div class="daysum"><span><b class="up">${m.up}</b> rising</span><span><b class="down">${m.down}</b> falling</span>${m.flat ? `<span><b>${m.flat}</b> flat</span>` : ""}<span>Mood filter <b>${m.filter ? "ON — index alerts against the mood are skipped" : "OFF"}</b></span></div>
+    ${chips ? `<div class="chips">${chips}</div>` : `<div style="opacity:.65;font-size:12px;margin-top:6px">Futures build-up (who is adding positions) appears from the second day the app runs.</div>`}
+    <div class="moodcols"><div><h4>Rising most</h4>${(m.topUp || []).slice(0, 5).map(row).join("")}</div><div><h4>Falling most</h4>${(m.topDown || []).slice(0, 5).map(row).join("")}</div></div>`;
 }
 
 // ---- Paper results: Today / History ----

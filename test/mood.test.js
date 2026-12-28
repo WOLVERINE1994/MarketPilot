@@ -1,0 +1,71 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { classifyBuildUp, breadth, moodBlocks, MoodTracker, breadthHistory, applyMoodFilter } from "../src/mood.js";
+import { buildFnoUniverse } from "../src/smartapi.js";
+import { istToMs } from "../src/time.js";
+
+test("build-up rules and breadth labels", () => {
+  assert.equal(classifyBuildUp(1.2, 5), "Long build-up");
+  assert.equal(classifyBuildUp(-1.2, 5), "Short build-up");
+  assert.equal(classifyBuildUp(1.2, -3), "Short covering");
+  assert.equal(classifyBuildUp(-1.2, -3), "Long unwinding");
+  assert.equal(classifyBuildUp(1, null), null);
+  const b = breadth([...Array(40).fill(1), ...Array(172).fill(-1)]);
+  assert.deepEqual([b.up, b.down, b.total, b.score, b.label], [40, 172, 212, -62, "BEARISH"]);
+  assert.equal(breadth([1, -1, 1, -1, 0]).label, "MIXED");
+  assert.match(moodBlocks("BUY", b), /Most stocks are falling right now \(172 of 212\)/);
+  assert.equal(moodBlocks("SELL", b), null);
+  assert.equal(moodBlocks("BUY", null), null);
+});
+
+test("F&O universe pairs each stock's NSE share with its nearest future", () => {
+  const rows = [
+    { exch_seg: "NFO", instrumenttype: "FUTSTK", name: "FORTIS", symbol: "FORTIS29DEC26FUT", token: "1", expiry: "29DEC2026", lotsize: "775" },
+    { exch_seg: "NFO", instrumenttype: "FUTSTK", name: "FORTIS", symbol: "FORTIS26JAN27FUT", token: "2", expiry: "26JAN2027", lotsize: "775" },
+    { exch_seg: "NFO", instrumenttype: "FUTSTK", name: "OLDCO", symbol: "OLDCO25NOV26FUT", token: "3", expiry: "25NOV2026", lotsize: "1" },
+    { exch_seg: "NSE", instrumenttype: "", name: "FORTIS", symbol: "FORTIS-EQ", token: "14592" },
+    { exch_seg: "NSE", instrumenttype: "", name: "OLDCO", symbol: "OLDCO-EQ", token: "9" },
+  ];
+  assert.deepEqual(buildFnoUniverse(rows, "2026-12-28"), [{ name: "FORTIS", eq: { exch: "NSE", token: "14592", symbol: "FORTIS-EQ" }, fut: { exch: "NFO", token: "1", symbol: "FORTIS29DEC26FUT", expiry: "2026-12-29", lotSize: 775 } }]);
+});
+
+test("mood tracker: breadth from share prices, build-up from Angel's list or our saved OI, refresh only during NSE hours", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "mood-"));
+  const u = ["A", "B", "C", "D"].map((n, i) => ({ name: n, eq: { exch: "NSE", token: `e${i}` }, fut: { exch: "NFO", token: `f${i}` } }));
+  const px = { A: [105, 100], B: [95, 100], C: [90, 100], D: [98, 100] }, oi = { f0: 1100, f1: 1200, f2: 800, f3: 1000 };
+  let t = istToMs("2026-12-28", "11:00"), useApi = false;
+  const source = {
+    universe: async () => u,
+    quotes: async insts => new Map(insts.map(i => [`${i.exch}|${i.token}`, i.exch === "NSE" ? { ltp: px["ABCD"[+i.token[1]]][0], prevClose: px["ABCD"[+i.token[1]]][1] } : { oi: oi[i.token] }])),
+    oiBuildup: async type => { if (!useApi) throw new Error("AB1004"); return type === "Short Built Up" ? [{ token: "f3", oi: 1300, oiChange: 300 }] : []; },
+  };
+  writeFileSync(path.join(dir, "fno-oi-2026-12-24.json"), JSON.stringify({ f0: 1000, f1: 1000, f2: 1000, f3: 1000 })); // last trading day's OI
+  const m = new MoodTracker(source, { dataDir: dir, now: () => t });
+  const mood = await m.refresh();
+  assert.deepEqual([mood.up, mood.down, mood.score, mood.label, mood.buildupSource], [1, 3, -50, "BEARISH", "own"]);
+  assert.deepEqual(mood.counts, { "Long build-up": 1, "Short covering": 0, "Short build-up": 1, "Long unwinding": 1 });
+  assert.equal(mood.topUp[0].name, "A"); assert.equal(mood.topDown[0].name, "C");
+  assert.equal(m.fresh().label, "BEARISH");
+  t += 60000; assert.equal(await m.refresh(), mood); // throttled
+  t = istToMs("2026-12-28", "16:30"); assert.equal(await m.refresh(), mood); // market closed: no refresh
+  assert.equal(m.fresh(), null);
+  // Angel's list wins for the stocks it covers.
+  m.buildupApi = true; useApi = true; t = istToMs("2026-12-29", "10:00");
+  const m2 = await m.refresh();
+  assert.equal(m2.buildupSource, "angel");
+  assert.equal(m2.topDown.find(s => s.name === "D").buildup, "Short build-up");
+});
+
+test("breadth history and the backtest mood filter", () => {
+  const d1 = istToMs("2026-12-24", "09:15"), d2 = istToMs("2026-12-28", "09:15"), q = 15 * 60000;
+  const stock = (prev, today) => [{ time: d1, close: prev }, { time: d2, close: today[0] }, { time: d2 + q, close: today[1] }];
+  const hist = breadthHistory([stock(100, [99, 98]), stock(100, [97, 101]), stock(100, [95, 96])]);
+  assert.deepEqual(hist.map(h => [h.time - d2, h.up, h.down, h.label]), [[q, 0, 3, "BEARISH"], [2 * q, 1, 2, "BEARISH"]]);
+  const trades = [{ side: "BUY", entryTime: d2 + q + 1, pnl: -500 }, { side: "SELL", entryTime: d2 + 2 * q, pnl: 800 }, { side: "BUY", entryTime: d1 + q, pnl: 100 }];
+  const { kept, skipped } = applyMoodFilter(trades, hist, 20);
+  assert.deepEqual(skipped.map(t => t.pnl), [-500]); // CALL against a falling market
+  assert.deepEqual(kept.map(t => t.pnl).sort(), [100, 800]); // no breadth yet that day → kept
+});

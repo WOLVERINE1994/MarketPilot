@@ -12,7 +12,9 @@ export function optionName(label, plan) {
   return `${short(label)} ${date}${Number(plan.strike).toLocaleString("en-IN")} ${plan.type}`;
 }
 
-export function entryMessage({ label, side, plan, unit }) {
+const moodLine = mood => (mood ? `Market mood: ${mood.label === "BULLISH" ? "🟢 most stocks rising" : mood.label === "BEARISH" ? "🔴 most stocks falling" : "⚪ mixed"} (${mood.up} up, ${mood.down} down)` : null);
+
+export function entryMessage({ label, side, plan, unit, mood = null }) {
   const up = side === "BUY", what = up ? "UP" : "DOWN";
   const name = short(label);
   if (plan.kind === "OPTION") {
@@ -27,6 +29,7 @@ export function entryMessage({ label, side, plan, unit }) {
       `Amount: ${plan.lots || 1} lot${(plan.lots || 1) > 1 ? "s" : ""} (${plan.qty ?? plan.lotSize} qty)`,
       plan.premium ? `Price:  about ${price(plan.premium)}  (total ≈ ${rupees(plan.outlay)})` : "Price:  check in Angel One",
       plan.capital ? `Sized for your ${rupees(plan.capital)}${plan.capitalSource === "angel" ? " in Angel One" : ""}: max loss about ${rupees(plan.estLoss ?? 0)}` : null,
+      moodLine(mood),
       "", "I'll message you when to sell.",
     ];
     lines.splice(0, lines.length, ...lines.filter(x => x !== null));

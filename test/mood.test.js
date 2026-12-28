@@ -69,3 +69,24 @@ test("breadth history and the backtest mood filter", () => {
   assert.deepEqual(skipped.map(t => t.pnl), [-500]); // CALL against a falling market
   assert.deepEqual(kept.map(t => t.pnl).sort(), [100, 800]); // no breadth yet that day → kept
 });
+
+test("money flow and the one-line answer for index traders", async () => {
+  const { moneyFlow, verdict } = await import("../src/mood.js");
+  const stocks = [{ buildup: "Long build-up", valueCr: 100 }, { buildup: "Short covering", valueCr: 20 }, { buildup: "Short build-up", valueCr: 400 }, { buildup: "Long unwinding", valueCr: 80 }, { buildup: null, valueCr: 0 }];
+  assert.deepEqual(moneyFlow(stocks), { buy: 120, sell: 480, newBuy: 100, cover: 20, newSell: 400, exit: 80, score: -60 });
+  assert.equal(moneyFlow([{ buildup: null }]).score, null);
+  const sell = verdict({ total: 200, score: -50, flow: { score: -60 }, indices: [{ buildup: "Short build-up" }] });
+  assert.deepEqual([sell.side, sell.strength, sell.headline], ["PUT", "Strong", "Big players are SELLING"]);
+  const mixed = verdict({ total: 200, score: 30, flow: { score: -40 }, indices: [] });
+  assert.equal(mixed.side, null);
+  assert.equal(verdict({ total: 200, score: 25, flow: { score: null }, indices: [] }).side, "CALL"); // first day: breadth only
+});
+
+test("F&O universe also includes Nifty and Sensex futures", () => {
+  const rows = [
+    { exch_seg: "NFO", instrumenttype: "FUTIDX", name: "NIFTY", symbol: "NIFTY29DEC26FUT", token: "5", expiry: "29DEC2026", lotsize: "65" },
+    { exch_seg: "BFO", instrumenttype: "FUTIDX", name: "SENSEX", symbol: "SENSEX29DEC26FUT", token: "6", expiry: "29DEC2026", lotsize: "20" },
+    { exch_seg: "NFO", instrumenttype: "FUTIDX", name: "NIFTYNXT50", symbol: "X", token: "7", expiry: "29DEC2026", lotsize: "1" },
+  ];
+  assert.deepEqual(buildFnoUniverse(rows, "2026-12-28").map(u => [u.name, u.index, u.fut.exch]), [["NIFTY", true, "NFO"], ["SENSEX", true, "BFO"]]);
+});

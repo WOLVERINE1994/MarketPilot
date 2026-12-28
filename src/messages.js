@@ -12,7 +12,13 @@ export function optionName(label, plan) {
   return `${short(label)} ${date}${Number(plan.strike).toLocaleString("en-IN")} ${plan.type}`;
 }
 
-const moodLine = mood => (mood ? `Market mood: ${mood.label === "BULLISH" ? "🟢 most stocks rising" : mood.label === "BEARISH" ? "🔴 most stocks falling" : "⚪ mixed"} (${mood.up} up, ${mood.down} down)` : null);
+const moodLine = (mood, side) => {
+  if (!mood) return null;
+  const line = `Market mood: ${mood.label === "BULLISH" ? "🟢 most stocks rising" : mood.label === "BEARISH" ? "🔴 most stocks falling" : "⚪ mixed"} (${mood.up} up, ${mood.down} down)`;
+  const v = mood.verdict, want = side === "BUY" ? "CALL" : "PUT";
+  if (!v?.side) return line;
+  return v.side === want ? `${line}\n💰 Big money agrees: ${v.headline.toLowerCase()}` : `${line}\n⚠️ Big money is on the other side (${v.headline.toLowerCase()}). Keep it small.`;
+};
 
 export function entryMessage({ label, side, plan, unit, mood = null }) {
   const up = side === "BUY", what = up ? "UP" : "DOWN";
@@ -29,7 +35,7 @@ export function entryMessage({ label, side, plan, unit, mood = null }) {
       `Amount: ${plan.lots || 1} lot${(plan.lots || 1) > 1 ? "s" : ""} (${plan.qty ?? plan.lotSize} qty)`,
       plan.premium ? `Price:  about ${price(plan.premium)}  (total ≈ ${rupees(plan.outlay)})` : "Price:  check in Angel One",
       plan.capital ? `Sized for your ${rupees(plan.capital)}${plan.capitalSource === "angel" ? " in Angel One" : ""}: max loss about ${rupees(plan.estLoss ?? 0)}` : null,
-      moodLine(mood),
+      moodLine(mood, side),
       "", "I'll message you when to sell.",
     ];
     lines.splice(0, lines.length, ...lines.filter(x => x !== null));

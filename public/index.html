@@ -53,6 +53,32 @@
   .moodcols { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:8px; } .moodcols h4 { margin:0 0 4px; font-size:12px; color:var(--muted); font-weight:500; }
   .mrow { display:flex; justify-content:space-between; font-size:13px; padding:3px 0; border-bottom:1px solid var(--line); } .mrow small { color:var(--muted); }
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .flow { padding:0; overflow:hidden; }
+  .flow .hero { padding:14px 16px 12px; background:#21262d; }
+  .flow .hero.buy { background:linear-gradient(135deg,#0f3d22,#12261a); } .flow .hero.sell { background:linear-gradient(135deg,#4a1416,#2a1214); }
+  .flow .hero small { color:var(--muted); font-size:12px; letter-spacing:.4px; text-transform:uppercase; }
+  .flow .hero .head { display:flex; align-items:center; gap:10px; margin-top:4px; }
+  .flow .hero .head b { font-size:23px; font-weight:800; letter-spacing:.2px; }
+  .flow .hero.buy .head b { color:#56d364; } .flow .hero.sell .head b { color:#ff7b72; }
+  .flow .hero .focus { margin-top:8px; font-size:15px; font-weight:600; color:#e6edf3; }
+  .flow .body { padding:12px 16px 14px; display:grid; gap:12px; }
+  .tug { display:flex; height:16px; border-radius:8px; overflow:hidden; background:#30363d; }
+  .tug i { display:block; height:100%; } .tug .b { background:#2ea043; } .tug .s { background:#e5534b; }
+  .tuglbl { display:flex; justify-content:space-between; font-size:13px; margin-top:5px; } .tuglbl b { font-size:15px; }
+  .tugsub { display:flex; justify-content:space-between; gap:10px; font-size:11.5px; color:var(--muted); margin-top:2px; }
+  .sect { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.4px; margin-bottom:6px; }
+  .idxrow { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; }
+  .idx { border-radius:10px; padding:8px 10px; background:#21262d; border-left:4px solid #484f58; font-size:13px; }
+  .idx.buy { border-left-color:#2ea043; } .idx.sell { border-left-color:#e5534b; }
+  .idx b { font-size:15px; } .idx span { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+  .who { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .who h4 { margin:0 0 6px; font-size:13px; } .who h4.b { color:#56d364; } .who h4.s { color:#ff7b72; }
+  .wrow { display:grid; grid-template-columns:1fr auto; gap:2px 8px; padding:6px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  .wrow .nm { font-weight:600; } .wrow .cr { text-align:right; font-weight:700; } .wrow .sub { grid-column:1 / -1; color:var(--muted); font-size:11.5px; }
+  .wbar { grid-column:1 / -1; height:4px; border-radius:2px; background:#30363d; overflow:hidden; } .wbar i { display:block; height:100%; }
+  .breadth { display:flex; align-items:center; gap:10px; font-size:13px; } .breadth .moodbar { flex:1; margin:0; }
+  .flow details { font-size:12.5px; color:var(--muted); } .flow summary { cursor:pointer; color:var(--blue); }
+  @media (max-width:560px) { .who { grid-template-columns:1fr; } }
   .tabs { margin-left:auto; display:flex; gap:6px; } .tabs button.on { background:var(--blue); border-color:var(--blue); color:#fff; }
   .daysum { display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13px; color:var(--muted); margin:2px 0 8px; } .daysum b { color:var(--text); }
   tr.skipped td { opacity:.55; }
@@ -76,13 +102,13 @@
 </header>
 <main>
   <div id="banner"></div>
+  <section class="panel flow" id="moodpanel" hidden></section>
   <section class="summary">
     <div class="kpi"><span id="moneylabel">Money available</span><b id="money">—</b><span id="maxloss"></span></div>
     <div class="kpi"><span>Today's paper P&amp;L</span><b id="pnl">—</b><span id="pnlnote"></span></div>
     <div class="kpi"><span>Trades today</span><b id="trades">—</b></div>
     <div class="kpi"><span>Daily loss limit left</span><b id="dailyleft">—</b></div>
   </section>
-  <section class="panel" id="moodpanel" hidden></section>
   <nav class="watch" id="watch"></nav>
   <section class="grid" id="products"></section>
   <section class="panel"><h3>Signals</h3><div id="signals"></div></section>
@@ -194,21 +220,55 @@ function render(s) {
   seen = latest;
 }
 
-// ---- Market Mood ----
-const SHORT_BU = { "Long build-up": "Long build-up", "Short covering": "Short covering", "Short build-up": "Short build-up", "Long unwinding": "Long unwinding" };
+// ---- Money flow (Market Mood) ----
+const cr = n => n == null ? "—" : "₹" + Math.round(n).toLocaleString("en-IN") + " cr";
+const BU_PLAIN = { "Long build-up": "big players buying", "Short build-up": "big players selling", "Short covering": "sellers running away", "Long unwinding": "buyers running away" };
+const buSide = b => /Long build|covering/.test(b || "") ? "buy" : /Short build|unwinding/.test(b || "") ? "sell" : "";
 function renderMood(s) {
   const m = s.mood, el = $("moodpanel");
   if (!m) { el.hidden = true; return; }
   el.hidden = false;
-  const tag = m.label === "BULLISH" ? '<span class="pill ok">BULLISH — most stocks rising</span>' : m.label === "BEARISH" ? '<span class="pill bad">BEARISH — most stocks falling</span>' : '<span class="pill">MIXED</span>';
+  const v = m.verdict || { headline: "Waiting for market data", focus: "" }, f = m.flow || {};
+  const heroCls = v.side === "CALL" ? "buy" : v.side === "PUT" ? "sell" : "";
+  const icon = v.side === "CALL" ? "🟢" : v.side === "PUT" ? "🔴" : "⚪";
+  const hasFlow = f.score != null;
+  const totalF = (f.buy || 0) + (f.sell || 0), pb = totalF ? (f.buy / totalF) * 100 : 50;
   const pctUp = m.total ? (m.up / m.total) * 100 : 0, pctDown = m.total ? (m.down / m.total) * 100 : 0;
-  const row = x => `<div class="mrow"><span>${esc(x.name)} ${x.buildup ? `<small>${esc(SHORT_BU[x.buildup])}</small>` : ""}</span><span class="${x.pct >= 0 ? "up" : "down"}">${x.pct >= 0 ? "+" : ""}${num(x.pct)}%</span></div>`;
-  const chips = Object.entries(m.counts || {}).filter(([, n]) => n > 0).map(([k, n]) => `<span class="pill ${/Long build|covering/.test(k) ? "ok" : "bad"}">${esc(k)} ${n}</span>`).join("");
-  el.innerHTML = `<h3>Market mood <small style="color:var(--muted);font-weight:400">· ${m.total} F&amp;O stocks · ${ist(m.time)}${m.fresh ? "" : " (market closed)"}</small><span style="margin-left:auto">${tag}</span></h3>
-    <div class="moodbar"><i style="width:${pctUp}%;background:var(--green)"></i><i style="width:${100 - pctUp - pctDown}%;background:#30363d"></i><i style="width:${pctDown}%;background:var(--red)"></i></div>
-    <div class="daysum"><span><b class="up">${m.up}</b> rising</span><span><b class="down">${m.down}</b> falling</span>${m.flat ? `<span><b>${m.flat}</b> flat</span>` : ""}<span>Mood filter <b>${m.filter ? "ON — index alerts against the mood are skipped" : "OFF"}</b></span></div>
-    ${chips ? `<div class="chips">${chips}</div>` : `<div style="opacity:.65;font-size:12px;margin-top:6px">Futures build-up (who is adding positions) appears from the second day the app runs.</div>`}
-    <div class="moodcols"><div><h4>Rising most</h4>${(m.topUp || []).slice(0, 5).map(row).join("")}</div><div><h4>Falling most</h4>${(m.topDown || []).slice(0, 5).map(row).join("")}</div></div>`;
+  const maxCr = Math.max(1, ...(m.focusBuy || []).map(x => x.valueCr), ...(m.focusSell || []).map(x => x.valueCr));
+  const who = (x, side) => `<div class="wrow"><span class="nm">${esc(x.name)}</span><span class="cr ${side === "buy" ? "up" : "down"}">${cr(x.valueCr)}</span>
+    <div class="wbar"><i style="width:${(x.valueCr / maxCr) * 100}%;background:${side === "buy" ? "#2ea043" : "#e5534b"}"></i></div>
+    <span class="sub">price ${x.pct >= 0 ? "+" : ""}${num(x.pct)}% · positions ${x.oiPct == null ? "—" : (x.oiPct >= 0 ? "+" : "") + num(x.oiPct, 1) + "%"}</span></div>`;
+  const idx = (m.indices || []).map(i => `<div class="idx ${buSide(i.buildup)}"><b>${esc(i.name)}</b> <span class="${i.pct >= 0 ? "up" : "down"}" style="display:inline;font-size:13px">${i.pct >= 0 ? "+" : ""}${num(i.pct)}%</span>
+    <span>${i.buildup ? `${esc(BU_PLAIN[i.buildup])}${i.valueCr ? " · " + cr(i.valueCr) : ""}` : "positions: from tomorrow"}</span>
+    ${buSide(i.buildup) ? `<span style="color:var(--text);font-weight:600">👉 ${buSide(i.buildup) === "buy" ? "CALL (CE) side" : "PUT (PE) side"}</span>` : ""}</div>`).join("");
+  el.innerHTML = `
+    <div class="hero ${heroCls}">
+      <small>Money flow · ${ist(m.time)}${m.fresh ? "" : " · market closed"}</small>
+      <div class="head"><b>${icon} ${esc(v.headline)}</b>${v.strength ? `<span class="pill ${heroCls === "buy" ? "ok" : heroCls === "sell" ? "bad" : ""}">${esc(v.strength)}</span>` : ""}</div>
+      <div class="focus">👉 ${esc(v.focus)}</div>
+      ${m.filter ? `<div style="font-size:12px;color:var(--muted);margin-top:6px">Mood filter is ON: index alerts against the market are skipped.</div>` : ""}
+    </div>
+    <div class="body">
+      ${hasFlow ? `<div>
+        <div class="sect">Big players' money today (futures)</div>
+        <div class="tug"><i class="b" style="width:${pb}%"></i><i class="s" style="width:${100 - pb}%"></i></div>
+        <div class="tuglbl"><span class="up">Buying <b>${cr(f.buy)}</b></span><span class="down"><b>${cr(f.sell)}</b> Selling</span></div>
+        <div class="tugsub"><span>new buying ${cr(f.newBuy)} · sellers leaving ${cr(f.cover)}</span><span style="text-align:right">new selling ${cr(f.newSell)} · buyers leaving ${cr(f.exit)}</span></div>
+      </div>` : `<div style="font-size:12.5px;color:var(--muted)">💡 Big players' money (futures positions) shows from the second day the app runs. Until then the answer above uses how many stocks are rising or falling.</div>`}
+      ${idx ? `<div><div class="sect">Indexes</div><div class="idxrow">${idx}</div></div>` : ""}
+      <div><div class="sect">All ${m.total} F&amp;O stocks</div>
+        <div class="breadth"><span class="up"><b>${m.up}</b> ↑</span><div class="moodbar"><i style="width:${pctUp}%;background:var(--green)"></i><i style="width:${100 - pctUp - pctDown}%;background:#30363d"></i><i style="width:${pctDown}%;background:var(--red)"></i></div><span class="down"><b>${m.down}</b> ↓</span></div></div>
+      ${hasFlow ? `<div class="who">
+        <div><h4 class="b">💰 Big money BUYING these</h4>${(m.focusBuy || []).slice(0, 5).map(x => who(x, "buy")).join("") || '<div class="empty">None right now</div>'}</div>
+        <div><h4 class="s">🔻 Big money SELLING these</h4>${(m.focusSell || []).slice(0, 5).map(x => who(x, "sell")).join("") || '<div class="empty">None right now</div>'}</div>
+      </div>` : `<div class="who">
+        <div><h4 class="b">Rising most</h4>${(m.topUp || []).slice(0, 5).map(x => `<div class="wrow"><span class="nm">${esc(x.name)}</span><span class="cr up">+${num(x.pct)}%</span></div>`).join("")}</div>
+        <div><h4 class="s">Falling most</h4>${(m.topDown || []).slice(0, 5).map(x => `<div class="wrow"><span class="nm">${esc(x.name)}</span><span class="cr down">${num(x.pct)}%</span></div>`).join("")}</div>
+      </div>`}
+      <details><summary>What does this mean?</summary>
+        <p>Big players (funds, FIIs) trade futures. When a stock's price goes up <i>and</i> more futures positions are opened, someone big is <b>buying</b>. Price down with more positions opened means big <b>selling</b>. The ₹ crore is the value of positions opened or closed today. The top answer combines this with the Nifty/Sensex futures and how many stocks are rising.</p>
+      </details>
+    </div>`;
 }
 
 // ---- Paper results: Today / History ----

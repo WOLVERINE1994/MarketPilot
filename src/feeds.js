@@ -137,18 +137,27 @@ export class DemoFeed {
       const names = ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS", "SBIN", "AXISBANK", "LT", "ITC", "KOTAKBANK", "BHARTIARTL", "MARUTI", "TATAMOTORS", "SUNPHARMA", "TITAN", "BAJFINANCE", "HCLTECH", "WIPRO", "ONGC", "NTPC",
         "POWERGRID", "COALINDIA", "ADANIPORTS", "ULTRACEMCO", "NESTLEIND", "TATASTEEL", "JSWSTEEL", "HINDALCO", "CIPLA", "DRREDDY", "FORTIS", "TATAELXSI", "CROMPTON", "ICICIGI", "UNOMINDA", "DLF", "BEL", "HAL", "IRCTC", "PIDILITIND"];
       this.stocks = names.map((name, i) => ({ name, eq: { exch: "NSE", token: String(960000 + i), symbol: `${name}-EQ` }, fut: { exch: "NFO", token: String(970000 + i), symbol: `${name}FUT`, expiry: "2026-12-29", lotSize: 500 },
-        beta: 0.6 + this.rand() * 0.8, own: (this.rand() - 0.5) * 2.4, prevClose: 500 + this.rand() * 3000, oi0: 1e6 * (1 + this.rand()) }));
+        beta: 0.6 + this.rand() * 0.8, own: (this.rand() - 0.5) * 2.4, prevClose: 500 + this.rand() * 3000, oi0: 1e6 * (1 + this.rand()), oiDir: this.rand() < 0.7 ? 1 : -1 }));
+      // Index futures (no share of their own): they follow the demo index.
+      this.indexFuts = ["NIFTY", "SENSEX"].filter(n => this.state[n]).map((name, i) => ({ name, index: true, fut: { exch: DEMO[name].optExch, token: String(980000 + i), symbol: `${name}FUT`, expiry: "2026-12-29", lotSize: DEMO[name].lot }, oi0: 1.5e7, oiDir: 1 }));
     }
-    return this.stocks.map(({ name, eq, fut }) => ({ name, eq, fut }));
+    return [...this.indexFuts.map(({ name, index, fut }) => ({ name, index, fut })), ...this.stocks.map(({ name, eq, fut }) => ({ name, eq, fut }))];
   }
+  /** Yesterday's open interest per future (the real app saves this itself each day). */
+  async previousOi() { return Object.fromEntries([...(this.stocks ?? []), ...(this.indexFuts ?? [])].map(s => [s.fut.token, s.oi0])); }
   stockQuote(key, now) {
+    const [exch, token] = key.split("|");
+    const f = this.indexFuts?.find(x => `${x.fut.exch}|${x.fut.token}` === key);
+    if (f) {
+      const st = this.state[f.name], d = DEMO[f.name], pct = (st.price / d.start - 1) * 100;
+      return { key, exch, token, ltp: Math.round(st.price * 1.002 * 20) / 20, prevClose: Math.round(d.start * 1.002 * 20) / 20, oi: Math.round(f.oi0 * (1 + Math.abs(pct) / 50)), time: now };
+    }
     const s = this.stocks?.find(x => `NSE|${x.eq.token}` === key || `NFO|${x.fut.token}` === key);
     if (!s) return null;
     const market = (this.state.NIFTY.price / DEMO.NIFTY.start - 1) * 100;
     const pct = s.beta * market + s.own * 0.3;
     const ltp = Math.round(s.prevClose * (1 + pct / 100) * 20) / 20;
-    const [exch, token] = key.split("|");
-    return { key, exch, token, ltp, prevClose: s.prevClose, oi: Math.round(s.oi0 * (1 + (Math.abs(pct) * (s.own > 0 ? 1 : -1)) / 100)), time: now };
+    return { key, exch, token, ltp, prevClose: s.prevClose, oi: Math.round(s.oi0 * (1 + (s.oiDir * (0.5 + Math.abs(pct) * 2)) / 100)), time: now };
   }
   async oiBuildup() { throw new Error("not available in demo"); }
   async quotes(instruments) {

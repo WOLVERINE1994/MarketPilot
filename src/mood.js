@@ -28,6 +28,37 @@ export function breadth(changes, threshold = 20) {
   return { up, down, flat: total - up - down, total, score, label };
 }
 
+/**
+ * Where the big money is going, from futures positions:
+ *   buying side  = new buying (long build-up) + sellers running away (short covering)
+ *   selling side = new selling (short build-up) + buyers running away (long unwinding)
+ * score = (buying − selling) / total × 100, or null before there is any OI change to compare.
+ */
+export function moneyFlow(stocks) {
+  const sum = type => Math.round(stocks.filter(s => s.buildup === type).reduce((a, s) => a + (s.valueCr || 0), 0));
+  const newBuy = sum("Long build-up"), cover = sum("Short covering"), newSell = sum("Short build-up"), exit = sum("Long unwinding");
+  const buy = newBuy + cover, sell = newSell + exit, total = buy + sell;
+  return { buy, sell, newBuy, cover, newSell, exit, score: total ? Math.round(((buy - sell) / total) * 100) : null };
+}
+
+/**
+ * One plain answer for the index trader: which side to focus on. Uses the share-price breadth, the
+ * futures money flow and the index futures' own build-up (Nifty / Sensex), when available.
+ */
+export function verdict(mood, threshold = 20) {
+  const parts = [mood.total ? mood.score : null, mood.flow?.score ?? null].filter(x => x != null);
+  const idx = (mood.indices || []).filter(i => i.buildup);
+  const idxScore = idx.length ? Math.round((idx.filter(i => /Long build|covering/.test(i.buildup)).length - idx.filter(i => /Short build|unwinding/.test(i.buildup)).length) / idx.length * 100) : null;
+  if (idxScore != null) parts.push(idxScore);
+  if (!parts.length) return { side: null, strength: null, score: 0, headline: "Waiting for market data", focus: "Nothing to do yet." };
+  const score = Math.round(parts.reduce((a, x) => a + x, 0) / parts.length);
+  const agree = parts.every(x => Math.sign(x) === Math.sign(score) && x !== 0);
+  const strength = Math.abs(score) >= threshold * 2 && agree ? "Strong" : "Moderate";
+  if (score >= threshold) return { side: "CALL", strength, score, headline: "Big players are BUYING", focus: "Focus on CALL (CE) alerts for Nifty / Sensex. Be careful with PUT alerts." };
+  if (score <= -threshold) return { side: "PUT", strength, score, headline: "Big players are SELLING", focus: "Focus on PUT (PE) alerts for Nifty / Sensex. Be careful with CALL alerts." };
+  return { side: null, strength: null, score, headline: "No clear side right now", focus: "Buyers and sellers are evenly matched. Wait, or take only BUY alerts with small size." };
+}
+
 /** Does the market mood allow this index trade? Returns a plain reason when it doesn't. */
 export function moodBlocks(side, mood) {
   if (!mood || mood.label === "UNKNOWN") return null;
@@ -66,40 +97,49 @@ export class MoodTracker {
     try {
       this.universe ??= await this.source.universe();
       const u = this.universe, day = istDay(t);
-      const q = await this.source.quotes([...u.map(s => s.eq), ...u.map(s => s.fut)]);
-      this.prevOi ??= { day, oi: this.loadPrevOi(day) };
-      if (this.prevOi.day !== day) this.prevOi = { day, oi: this.loadPrevOi(day) };
+      const q = await this.source.quotes([...u.filter(s => s.eq).map(s => s.eq), ...u.map(s => s.fut)]);
+      if (this.prevOi?.day !== day) this.prevOi = { day, oi: this.source.previousOi ? await this.source.previousOi() : this.loadPrevOi(day) };
       // Angel One's ready-made build-up lists (if the API answers); otherwise our own OI comparison.
       const api = new Map();
       if (this.buildupApi && this.source.oiBuildup) {
         try {
           for (const type of ["Long Built Up", "Short Built Up", "Short Covering", "Long Unwinding"]) {
-            for (const r of await this.source.oiBuildup(type)) api.set(r.token, { type: { "Long Built Up": "Long build-up", "Short Built Up": "Short build-up", "Short Covering": "Short covering", "Long Unwinding": "Long unwinding" }[type], oiPct: r.oi && r.oiChange ? (r.oiChange / (r.oi - r.oiChange)) * 100 : null });
+            for (const r of await this.source.oiBuildup(type)) api.set(r.token, { type: { "Long Built Up": "Long build-up", "Short Built Up": "Short build-up", "Short Covering": "Short covering", "Long Unwinding": "Long unwinding" }[type], oiChange: Number.isFinite(r.oiChange) ? r.oiChange : null, oiPct: r.oi && r.oiChange ? (r.oiChange / (r.oi - r.oiChange)) * 100 : null });
           }
         } catch { this.buildupApi = false; } // fall back to our own OI comparison for the rest of the run
       }
-      const stocks = [], oiNow = {};
+      const stocks = [], indices = [], oiNow = {};
       for (const s of u) {
-        const eq = q.get(`${s.eq.exch}|${s.eq.token}`), fut = q.get(`${s.fut.exch}|${s.fut.token}`);
-        if (!eq?.ltp || !eq?.prevClose) continue;
-        const pct = ((eq.ltp - eq.prevClose) / eq.prevClose) * 100;
-        let oiPct = null, buildup = null;
+        const eq = s.eq ? q.get(`${s.eq.exch}|${s.eq.token}`) : null, fut = q.get(`${s.fut.exch}|${s.fut.token}`);
+        const px = s.eq ? eq : fut; // an index has no share: its future's price tells the move
+        if (!px?.ltp || !px?.prevClose) continue;
+        const pct = ((px.ltp - px.prevClose) / px.prevClose) * 100;
+        let oiPct = null, oiChange = null;
         if (fut?.oi) {
           oiNow[s.fut.token] = fut.oi;
           const prev = this.prevOi.oi[s.fut.token];
-          if (prev) oiPct = ((fut.oi - prev) / prev) * 100;
+          if (prev) { oiChange = fut.oi - prev; oiPct = (oiChange / prev) * 100; }
         }
         const fromApi = api.get(s.fut.token);
-        buildup = fromApi?.type ?? classifyBuildUp(pct, oiPct);
+        const buildup = fromApi?.type ?? classifyBuildUp(pct, oiPct);
         if (fromApi?.oiPct != null) oiPct = fromApi.oiPct;
-        stocks.push({ name: s.name, ltp: eq.ltp, pct: Math.round(pct * 100) / 100, oiPct: oiPct == null ? null : Math.round(oiPct * 10) / 10, buildup });
+        if (fromApi?.oiChange != null) oiChange = fromApi.oiChange;
+        // Money behind the change in positions: contracts added or closed × futures price, in ₹ crore.
+        const futPx = fut?.ltp || px.ltp;
+        const valueCr = buildup && oiChange != null ? Math.round((Math.abs(oiChange) * futPx) / 1e5) / 100 : 0;
+        const row = { name: s.name, ltp: px.ltp, pct: Math.round(pct * 100) / 100, oiPct: oiPct == null ? null : Math.round(oiPct * 10) / 10, buildup, valueCr };
+        (s.index ? indices : stocks).push(row);
       }
       // Save today's OI so tomorrow can compare against it.
-      if (Object.keys(oiNow).length && this.dataDir) { mkdirSync(this.dataDir, { recursive: true }); writeFileSync(this.prevOiFile(day), JSON.stringify(oiNow)); }
+      if (Object.keys(oiNow).length && this.dataDir && !this.source.previousOi) { mkdirSync(this.dataDir, { recursive: true }); writeFileSync(this.prevOiFile(day), JSON.stringify(oiNow)); }
       const b = breadth(stocks.map(s => s.pct), this.threshold);
       const counts = Object.fromEntries(BUILDUPS.map(k => [k, stocks.filter(s => s.buildup === k).length]));
       const sorted = [...stocks].sort((a, c) => c.pct - a.pct);
-      this.mood = { ...b, time: t, counts, topUp: sorted.slice(0, 8), topDown: sorted.slice(-8).reverse(), buildupSource: api.size ? "angel" : "own" };
+      const flow = moneyFlow(stocks);
+      const byMoney = type => stocks.filter(s => s.buildup === type).sort((a, c) => c.valueCr - a.valueCr).slice(0, 8);
+      this.mood = { ...b, time: t, counts, topUp: sorted.slice(0, 8), topDown: sorted.slice(-8).reverse(), buildupSource: api.size ? "angel" : "own",
+        flow, indices, focusBuy: byMoney("Long build-up"), focusSell: byMoney("Short build-up") };
+      this.mood.verdict = verdict(this.mood, this.threshold);
       return this.mood;
     } finally { this.loading = false; }
   }

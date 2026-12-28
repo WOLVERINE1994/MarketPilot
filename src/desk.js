@@ -34,7 +34,7 @@ export class Desk extends EventEmitter {
     // Market Mood needs an index product and a feed that can list F&O stocks.
     const hasIndex = config.products.some(k => PRODUCTS[k]?.kind === "INDEX");
     this.moodTracker = config.marketMood && hasIndex && feed.universe
-      ? new MoodTracker({ universe: () => feed.universe(), quotes: i => feed.quotes(i), oiBuildup: feed.oiBuildup ? t => feed.oiBuildup(t) : null },
+      ? new MoodTracker({ universe: () => feed.universe(), quotes: i => feed.quotes(i), oiBuildup: feed.oiBuildup ? t => feed.oiBuildup(t) : null, ...(feed.previousOi ? { previousOi: () => feed.previousOi() } : {}) },
         { dataDir: config.dataDir, threshold: config.moodThreshold, now: () => this.now() })
       : null;
   }

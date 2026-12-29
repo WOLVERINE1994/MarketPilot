@@ -163,7 +163,7 @@ export class DemoFeed {
     const ltp = Math.round(s.prevClose * (1 + pct / 100) * 20) / 20;
     s.open ??= Math.round(s.prevClose * (1 + s.own * 0.001) * 20) / 20;
     s.high = Math.max(s.high ?? s.open, ltp); s.low = Math.min(s.low ?? s.open, ltp);
-    return { key, exch, token, ltp, prevClose: s.prevClose, open: s.open, high: Math.round(s.high * 1.002 * 20) / 20, low: Math.round(s.low * 0.998 * 20) / 20, oi: Math.round(s.oi0 * (1 + (s.oiDir * (0.5 + Math.abs(pct) * 2)) / 100)), time: now };
+    return { key, exch, token, ltp, prevClose: s.prevClose, open: s.open, high: Math.round(s.high * 1.002 * 20) / 20, low: Math.round(s.low * 0.998 * 20) / 20, vwap: Math.round(((s.open + ltp + s.high + s.low) / 4) * 20) / 20, oi: Math.round(s.oi0 * (1 + (s.oiDir * (0.5 + Math.abs(pct) * 2)) / 100)), time: now };
   }
   async oiBuildup() { throw new Error("not available in demo"); }
   async quotes(instruments) {

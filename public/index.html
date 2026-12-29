@@ -66,6 +66,12 @@
   .views button, .boardtabs button { flex:1; padding:9px 0; border-radius:10px; border:1px solid var(--line); background:var(--panel); color:var(--muted); font-weight:700; font-size:14px; cursor:pointer; }
   .views button.on { background:#1f6feb; border-color:#1f6feb; color:#fff; }
   .boardtabs { display:flex; gap:6px; } .boardtabs button.on { color:#fff; } #b-bull.on { background:#196c2e; border-color:#2ea043; } #b-bear.on { background:#8e1c1c; border-color:#e5534b; }
+  #flowchart svg { width:100%; height:auto; display:block; }
+  .f3 { display:grid; grid-template-columns:1fr 1fr; gap:10px; } .f3col h4 { margin:0 0 6px; font-size:13px; }
+  .fc { border-radius:12px; padding:9px 10px; margin-bottom:8px; cursor:pointer; background:#21262d; border-left:4px solid #484f58; }
+  .fc.g { border-left-color:#2ea043; background:linear-gradient(90deg,#12301c,#1b222b 70%); } .fc.r { border-left-color:#e5534b; background:linear-gradient(90deg,#3a1517,#1b222b 70%); }
+  .fc .t { display:flex; justify-content:space-between; font-weight:800; } .fc .m { font-size:11px; color:var(--muted); margin-top:2px; }
+  .fc svg { width:100%; height:28px; display:block; margin-top:4px; }
   .linkbtn { margin-top:8px; background:none; border:0; color:var(--blue); font-size:13px; cursor:pointer; padding:4px 0; }
   .muted-s { color:var(--muted); font-size:12px; font-weight:400; }
   .scan-head .live { display:flex; align-items:center; justify-content:space-between; }
@@ -90,7 +96,8 @@
   .sheet { position:fixed; inset:0; z-index:20; } .sheet-bg { position:absolute; inset:0; background:rgba(0,0,0,.55); }
   .sheet-card { position:absolute; left:0; right:0; bottom:0; max-width:560px; margin:0 auto; background:var(--panel); border-radius:18px 18px 0 0; border:1px solid var(--line); padding:16px 18px 26px; max-height:85vh; overflow:auto; }
   .sheet-card h2 { margin:0; font-size:22px; } .lv { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
-  .lv div { background:#21262d; border-radius:10px; padding:8px 10px; font-size:12px; color:var(--muted); } .lv b { display:block; font-size:16px; color:var(--text); }
+  .lv div { background:#21262d; border-radius:10px; padding:8px 10px; font-size:12px; color:var(--muted); } .lv b { display:block; font-size:16px; color:var(--text); } .lv span { display:block; font-size:11px; }
+  .sheet-card > svg { width:100%; height:60px; margin-top:10px; }
   .flow { padding:0; overflow:hidden; }
   .flow .hero { padding:14px 16px 12px; background:#21262d; }
   .flow .hero.buy { background:linear-gradient(135deg,#0f3d22,#12261a); } .flow .hero.sell { background:linear-gradient(135deg,#4a1416,#2a1214); }
@@ -141,6 +148,8 @@
 <nav class="views"><button id="v-home" class="on">🏠 My Trades</button><button id="v-stocks">🔥 Stock Scanner</button></nav>
 <main id="view-stocks" hidden>
   <section class="panel scan-head" id="scanhead"><div class="empty">Loading stocks…</div></section>
+  <section class="panel"><h3>Live order flow <small class="muted-s">all stocks today</small></h3><div id="flowchart"></div></section>
+  <section class="panel"><h3>🎯 Focus on these 3</h3><div id="focus3"></div></section>
   <section class="panel">
     <div class="boardtabs"><button id="b-bull" class="on">🟢 Bullish</button><button id="b-bear">🔴 Bearish</button></div>
     <input id="q" class="search" placeholder="Search a stock…" autocomplete="off">
@@ -290,11 +299,54 @@ async function loadScan() {
 const pctTxt = p => `${p > 0 ? "+" : ""}${num(p)}%`;
 const BU_TAG = { "Long build-up": ["g", "Big buying"], "Short covering": ["g", "Sellers running"], "Short build-up": ["r", "Big selling"], "Long unwinding": ["r", "Buyers running"] };
 function renderScan() {
-  if (!scan) { $("scanhead").innerHTML = '<div class="empty">Stocks show during market hours (9:15 am – 3:30 pm), refreshed every 3 minutes.</div>'; $("xray").innerHTML = $("sectors").innerHTML = $("board").innerHTML = ""; return; }
+  if (!scan) { $("scanhead").innerHTML = '<div class="empty">Stocks show during market hours (9:15 am – 3:30 pm), refreshed every minute.</div>'; $("xray").innerHTML = $("sectors").innerHTML = $("board").innerHTML = ""; return; }
   const live = Date.now() - scan.time < 10 * 60000;
   $("scanhead").innerHTML = `<div class="live"><b>${scan.total} F&amp;O stocks</b><span class="pill ${live ? "ok" : ""}">${live ? '<span class="dot"></span>Live' : "Closed"} · ${ist(scan.time)}</span></div>
     <div class="counts"><div class="g"><b>${scan.bullish}</b>Bullish</div><div class="r"><b>${scan.bearish}</b>Bearish</div><div><b>${scan.choppy}</b>Choppy</div></div>`;
-  renderXray(); renderSectors(); renderBoard();
+  renderFlow(); renderFocus(); renderXray(); renderSectors(); renderBoard();
+}
+const spark = (path, color, w = 140, h = 28) => {
+  const pts = (path || []).map((v, i) => [i, v]).filter(([, v]) => v != null);
+  if (pts.length < 2) return "";
+  const lo = Math.min(0, ...pts.map(p => p[1])), hi = Math.max(0, ...pts.map(p => p[1])), n = path.length - 1 || 1, sp = hi - lo || 1;
+  const xy = ([i, v]) => `${((i / n) * w).toFixed(1)},${(h - 2 - ((v - lo) / sp) * (h - 4)).toFixed(1)}`;
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><line x1="0" x2="${w}" y1="${(h - 2 - ((0 - lo) / sp) * (h - 4)).toFixed(1)}" y2="${(h - 2 - ((0 - lo) / sp) * (h - 4)).toFixed(1)}" stroke="#484f58" stroke-dasharray="2 3"/><polyline points="${pts.map(xy).join(" ")}" fill="none" stroke="${color}" stroke-width="1.8"/></svg>`;
+};
+function renderFlow() {
+  const f = scan.flow;
+  if (!f || f.times.length < 2) { $("flowchart").innerHTML = '<div class="empty">The flow lines build up through the day (one point a minute).</div>'; return; }
+  const W = 360, H = 230, L = 30, R = 96, T = 12, B = 22, n = f.times.length - 1;
+  const vals = Object.values(f.paths).flat().filter(v => v != null);
+  const yMax = Math.max(1, Math.min(8, Math.ceil(Math.max(...vals.map(Math.abs)))));
+  const X = i => L + (i / n) * (W - L - R), Y = v => T + ((yMax - Math.max(-yMax, Math.min(yMax, v))) / (2 * yMax)) * (H - T - B);
+  const side = Object.fromEntries(scan.all.map(s => [s.name, s.side]));
+  const top = new Set([...scan.bull.slice(0, 3), ...scan.bear.slice(0, 3)].map(s => s.name));
+  const line = (name, a) => { const segs = []; let cur = [];
+    a.forEach((v, i) => { if (v == null) { if (cur.length) segs.push(cur); cur = []; } else cur.push(`${X(i).toFixed(1)},${Y(v).toFixed(1)}`); }); if (cur.length) segs.push(cur);
+    const sd = side[name], c = sd === "BULLISH" ? "#2ea043" : sd === "BEARISH" ? "#e5534b" : "#6e7681", hi = top.has(name);
+    return segs.map(sg => `<polyline points="${sg.join(" ")}" fill="none" stroke="${hi ? (sd === "BULLISH" ? "#7ee787" : "#ff9b94") : c}" stroke-width="${hi ? 2.4 : 1}" stroke-opacity="${hi ? 1 : sd === "CHOPPY" ? .18 : .35}"/>`).join(""); };
+  const names = Object.keys(f.paths).sort((a, b) => top.has(a) - top.has(b));
+  const labels = [...top].map(nm => { const a = f.paths[nm]; const v = a?.at(-1); return v == null ? null : { nm, y: Y(v), c: side[nm] === "BULLISH" ? "#7ee787" : "#ff9b94" }; }).filter(Boolean).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < labels.length; i++) labels[i].y = Math.max(labels[i].y, labels[i - 1].y + 11);
+  const bull = f.bull.at(-1) ?? 0, bear = f.bear.at(-1) ?? 0, tot = Math.max(1, bull + bear), bx = W - 16, bh = H - T - B;
+  const tick = i => { const d = new Date(f.times[i]); return d.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }); };
+  $("flowchart").innerHTML = `<svg viewBox="0 0 ${W} ${H}">
+    <line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="#6e7681" stroke-dasharray="3 3"/>
+    <text x="${L - 4}" y="${Y(yMax) + 4}" fill="#8b949e" font-size="9.5" text-anchor="end">+${yMax}%</text><text x="${L - 4}" y="${Y(0) + 3}" fill="#8b949e" font-size="9.5" text-anchor="end">0</text><text x="${L - 4}" y="${Y(-yMax)}" fill="#8b949e" font-size="9.5" text-anchor="end">−${yMax}%</text>
+    ${names.map(nm => line(nm, f.paths[nm])).join("")}
+    ${labels.map(l => `<text x="${W - R + 3}" y="${(l.y + 3).toFixed(1)}" fill="${l.c}" font-size="9.5" font-weight="700">${esc(l.nm.slice(0, 11))}</text>`).join("")}
+    <rect x="${bx}" y="${T}" width="12" height="${(bull / tot) * bh}" rx="3" fill="#2ea043"/><rect x="${bx}" y="${T + (bull / tot) * bh}" width="12" height="${(bear / tot) * bh}" rx="3" fill="#e5534b"/>
+    <text x="${bx + 6}" y="${T - 2}" fill="#56d364" font-size="10" font-weight="800" text-anchor="middle">${bull}</text><text x="${bx + 6}" y="${H - B + 11}" fill="#ff7b72" font-size="10" font-weight="800" text-anchor="middle">${bear}</text>
+    <text x="${L}" y="${H - 6}" fill="#8b949e" font-size="9.5">${tick(0)}</text><text x="${W - R}" y="${H - 6}" fill="#8b949e" font-size="9.5" text-anchor="end">${tick(n)}</text>
+  </svg>`;
+}
+function renderFocus() {
+  const card = (s, g) => { const tag = BU_TAG[s.buildup]; const vw = s.vwap ? (s.ltp >= s.vwap ? "above VWAP" : "below VWAP") : "";
+    return `<div class="fc ${g}" data-n="${esc(s.name)}"><div class="t"><span>${esc(s.name)}</span><span class="${s.pct >= 0 ? "up" : "down"}">${pctTxt(s.pct)}</span></div>
+      <div class="m">${tag ? tag[1] + " · " : ""}${vw ? vw + " · " : ""}strength ${s.score}</div>${spark(scan.flow?.paths[s.name], g === "g" ? "#56d364" : "#ff7b72")}</div>`; };
+  $("focus3").innerHTML = `<div class="f3"><div class="f3col"><h4 class="up">🟢 Bullish</h4>${scan.bull.slice(0, 3).map(s => card(s, "g")).join("") || '<div class="empty">None</div>'}</div>
+    <div class="f3col"><h4 class="down">🔴 Bearish</h4>${scan.bear.slice(0, 3).map(s => card(s, "r")).join("") || '<div class="empty">None</div>'}</div></div>`;
+  $("focus3").querySelectorAll(".fc").forEach(c => c.onclick = () => openStock(c.dataset.n));
 }
 function renderXray() {
   const W = 360, H = 260, P = 26, hasOi = scan.all.some(s => s.oiPct != null);
@@ -344,11 +396,14 @@ function openStock(name) {
   const big = s.buildup ? `${BU_PLAIN[s.buildup].replace("big players ", "")} (positions ${s.oiPct >= 0 ? "+" : ""}${num(s.oiPct, 1)}%${s.valueCr >= 1 ? ", " + cr(s.valueCr) : ""})` : "Shows from the app's second day";
   $("sheetcard").innerHTML = `<div style="display:flex;justify-content:space-between;align-items:start"><div><h2>${esc(s.name)} ${tag}</h2><div class="muted-s">${esc(s.sector)}</div></div>
     <div style="text-align:right"><b style="font-size:22px">₹${num(s.ltp)}</b><div class="${s.pct >= 0 ? "up" : "down"}" style="font-weight:800">${pctTxt(s.pct)}</div></div></div>
-    <div class="lv"><div>Resistance (today's high)<b>${s.high ? "₹" + num(s.high) : "—"}</b></div><div>Support (today's low)<b>${s.low ? "₹" + num(s.low) : "—"}</b></div>
+    ${spark(scan.flow?.paths[s.name], s.side === "BULLISH" ? "#56d364" : s.side === "BEARISH" ? "#ff7b72" : "#8b949e", 320, 60).replace('style=""', "")}
+    <div class="lv"><div>VWAP (today's average price)<b>${s.vwap ? "₹" + num(s.vwap) : "—"}</b>${s.vwap ? `<span class="${s.ltp >= s.vwap ? "up" : "down"}">price is ${s.ltp >= s.vwap ? "above" : "below"} it</span>` : ""}</div>
+      <div>${s.side === "BEARISH" ? "Watch zone (bounce back up to)" : "Watch zone (dip back down to)"}<b>${s.vwap ? "₹" + num(s.vwap) : "—"}</b><span>big players often defend VWAP</span></div>
+      <div>Resistance (today's high)<b>${s.high ? "₹" + num(s.high) : "—"}</b></div><div>Support (today's low)<b>${s.low ? "₹" + num(s.low) : "—"}</b></div>
       <div>Opened at<b>${s.open ? "₹" + num(s.open) : "—"}</b></div><div>Yesterday's close<b>₹${num(s.prevClose)}</b></div></div>
     <div style="margin-top:12px;font-size:14px"><b>Big players:</b> ${esc(big)}</div>
     <div style="margin-top:6px;font-size:14px"><b>Strength:</b> ${s.score}/100 <span class="muted-s">(price move + big players + where it is in today's range)</span></div>
-    <div class="muted-s" style="margin-top:12px">Buy/sell alerts are for Nifty, Sensex and commodities. Use this to see where the money is going.</div>
+    <div class="muted-s" style="margin-top:12px">If you trade it yourself: ${s.side === "BEARISH" ? "a bounce up to VWAP that fails is the safer entry; the loss level is above today's high" : s.side === "BULLISH" ? "a dip to VWAP that holds is the safer entry; the loss level is below today's low" : "this stock has no clear direction right now; better to skip it"}. MarketPilot's tested buy/sell alerts are for Nifty, Sensex and commodities.</div>
     <button style="margin-top:14px;width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:#21262d;color:var(--text);font-weight:700" onclick="$('sheet').hidden=true">Close</button>`;
   $("sheet").hidden = false;
 }

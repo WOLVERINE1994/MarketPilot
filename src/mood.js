@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { sectorOf } from "./sectors.js";
 import { istDay, istMinutes, hhmmToMinutes } from "./time.js";
 
 /**
@@ -57,6 +58,44 @@ export function verdict(mood, threshold = 20) {
   if (score >= threshold) return { side: "CALL", strength, score, headline: "Big players are BUYING", focus: "Focus on CALL (CE) alerts for Nifty / Sensex. Be careful with PUT alerts." };
   if (score <= -threshold) return { side: "PUT", strength, score, headline: "Big players are SELLING", focus: "Focus on PUT (PE) alerts for Nifty / Sensex. Be careful with CALL alerts." };
   return { side: null, strength: null, score, headline: "No clear side right now", focus: "Buyers and sellers are evenly matched. Wait, or take only BUY alerts with small size." };
+}
+
+/**
+ * Strength score 0–100 for one stock, and its side:
+ *   price move (up to 40)  — how far it has moved today
+ *   big players (up to 30) — futures positions confirming the move (fresh positions count fully,
+ *                            positions being closed count half)
+ *   day range (up to 30)   — closing in on the day's high (bullish) or low (bearish)
+ * Under 25 points, or a move under 0.3%, is "choppy" and stays off the boards.
+ */
+export function scoreStock(s) {
+  const side = s.pct > 0 ? "BULLISH" : s.pct < 0 ? "BEARISH" : null;
+  if (!side) return { side: "CHOPPY", score: 0 };
+  const clamp = x => Math.max(0, Math.min(1, x));
+  let score = clamp(Math.abs(s.pct) / 3) * 40;
+  const fresh = s.buildup === "Long build-up" || s.buildup === "Short build-up", closing = s.buildup === "Short covering" || s.buildup === "Long unwinding";
+  if (s.oiPct != null && (fresh || closing)) score += clamp(Math.abs(s.oiPct) / 5) * (fresh ? 30 : 15);
+  if (s.high > s.low && s.ltp) score += clamp(side === "BULLISH" ? (s.ltp - s.low) / (s.high - s.low) : (s.high - s.ltp) / (s.high - s.low)) * 30;
+  score = Math.round(score);
+  return { side: Math.abs(s.pct) < 0.3 || score < 25 ? "CHOPPY" : side, score };
+}
+
+/** The Stocks screen: ranked bullish / bearish boards, every stock for the X-ray, and sector flow. */
+export function scanStocks(stocks, time) {
+  const all = stocks.map(s => ({ ...s, sector: sectorOf(s.name), ...scoreStock(s) }));
+  const board = side => all.filter(s => s.side === side).sort((a, b) => b.score - a.score).slice(0, 20).map((s, i) => ({ ...s, rank: i + 1 }));
+  const bySector = new Map();
+  for (const s of all) {
+    const g = bySector.get(s.sector) ?? { sector: s.sector, n: 0, up: 0, down: 0, sum: 0, flowCr: 0 };
+    g.n++; g.sum += s.pct; if (s.pct > 0) g.up++; else if (s.pct < 0) g.down++;
+    if (s.valueCr) g.flowCr += /Long build|covering/.test(s.buildup || "") ? s.valueCr : -s.valueCr;
+    bySector.set(s.sector, g);
+  }
+  const sectors = [...bySector.values()].filter(g => g.sector !== "Others" || bySector.size === 1)
+    .map(g => ({ sector: g.sector, stocks: g.n, up: g.up, down: g.down, pct: Math.round((g.sum / g.n) * 100) / 100, flowCr: Math.round(g.flowCr) }))
+    .sort((a, b) => b.pct - a.pct);
+  return { time, total: all.length, bullish: all.filter(s => s.side === "BULLISH").length, bearish: all.filter(s => s.side === "BEARISH").length,
+    choppy: all.filter(s => s.side === "CHOPPY").length, bull: board("BULLISH"), bear: board("BEARISH"), sectors, all };
 }
 
 /** Does the market mood allow this index trade? Returns a plain reason when it doesn't. */
@@ -132,7 +171,8 @@ export class MoodTracker {
         // Money behind the change in positions: contracts added or closed × futures price, in ₹ crore.
         const futPx = fut?.ltp || px.ltp;
         const valueCr = buildup && oiChange != null ? Math.round((Math.abs(oiChange) * futPx) / 1e5) / 100 : 0;
-        const row = { name: s.name, ltp: px.ltp, pct: Math.round(pct * 100) / 100, oiPct: oiPct == null ? null : Math.round(oiPct * 10) / 10, buildup, valueCr };
+        const row = { name: s.name, ltp: px.ltp, pct: Math.round(pct * 100) / 100, oiPct: oiPct == null ? null : Math.round(oiPct * 10) / 10, buildup, valueCr,
+          open: px.open ?? null, high: px.high ?? null, low: px.low ?? null, prevClose: px.prevClose };
         (s.commodity ? commodities : s.index ? indices : stocks).push(row);
       }
       // Save today's OI so tomorrow can compare against it.
@@ -147,6 +187,7 @@ export class MoodTracker {
       this.mood = { ...b, time: t, counts, topUp: sorted.slice(0, 8), topDown: sorted.slice(-8).reverse(), buildupSource: api.size ? "angel" : "own",
         flow, indices, commodities, focusBuy: byMoney("Long build-up"), focusSell: byMoney("Short build-up") };
       this.mood.verdict = verdict(this.mood, this.threshold);
+      this.scan = scanStocks(stocks, t);
       return this.mood;
     } finally { this.loading = false; }
   }

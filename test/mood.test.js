@@ -117,3 +117,21 @@ test("commodities: big MCX contracts tracked until night, matched to the mini yo
     plan: { kind: "FUTURES", verdict: "BUY", lots: 1, careful: [], skip: [] } });
   assert.match(msg, /⚠️ Big money is on the other side: in CRUDEOIL futures big players are selling/);
 });
+
+test("stock scanner: strength score, choppy filter, ranked boards and sector flow", async () => {
+  const { scoreStock, scanStocks } = await import("../src/mood.js");
+  const strong = scoreStock({ pct: 3, oiPct: 6, buildup: "Long build-up", ltp: 110, high: 110, low: 100 });
+  assert.deepEqual(strong, { side: "BULLISH", score: 100 });
+  assert.equal(scoreStock({ pct: -0.2, ltp: 99.8, high: 100.5, low: 99.7 }).side, "CHOPPY"); // tiny move
+  assert.equal(scoreStock({ pct: -1.5, oiPct: 4, buildup: "Short build-up", ltp: 98.5, high: 100, low: 98.4 }).side, "BEARISH");
+  const scan = scanStocks([
+    { name: "SBIN", pct: 2.8, oiPct: 5, buildup: "Long build-up", valueCr: 90, ltp: 842, high: 845, low: 820 },
+    { name: "HDFCBANK", pct: 1, oiPct: 1, buildup: "Long build-up", valueCr: 40, ltp: 1700, high: 1710, low: 1680 },
+    { name: "INFY", pct: -2.4, oiPct: 4, buildup: "Short build-up", valueCr: 60, ltp: 1500, high: 1540, low: 1498 },
+    { name: "ITC", pct: 0.1, ltp: 400, high: 401, low: 399 },
+  ], 1);
+  assert.deepEqual([scan.bullish, scan.bearish, scan.choppy], [2, 1, 1]);
+  assert.deepEqual(scan.bull.map(s => [s.rank, s.name]), [[1, "SBIN"], [2, "HDFCBANK"]]);
+  assert.equal(scan.bear[0].sector, "IT");
+  assert.deepEqual(scan.sectors.map(g => [g.sector, g.flowCr]), [["Banks", 130], ["FMCG", 0], ["IT", -60]]);
+});

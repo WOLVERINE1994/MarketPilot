@@ -161,7 +161,9 @@ export class DemoFeed {
     const market = (this.state.NIFTY.price / DEMO.NIFTY.start - 1) * 100;
     const pct = s.beta * market + s.own * 0.3;
     const ltp = Math.round(s.prevClose * (1 + pct / 100) * 20) / 20;
-    return { key, exch, token, ltp, prevClose: s.prevClose, oi: Math.round(s.oi0 * (1 + (s.oiDir * (0.5 + Math.abs(pct) * 2)) / 100)), time: now };
+    s.open ??= Math.round(s.prevClose * (1 + s.own * 0.001) * 20) / 20;
+    s.high = Math.max(s.high ?? s.open, ltp); s.low = Math.min(s.low ?? s.open, ltp);
+    return { key, exch, token, ltp, prevClose: s.prevClose, open: s.open, high: Math.round(s.high * 1.002 * 20) / 20, low: Math.round(s.low * 0.998 * 20) / 20, oi: Math.round(s.oi0 * (1 + (s.oiDir * (0.5 + Math.abs(pct) * 2)) / 100)), time: now };
   }
   async oiBuildup() { throw new Error("not available in demo"); }
   async quotes(instruments) {

@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { sectorOf } from "./sectors.js";
+import { findOrderBlocks } from "./orderblocks.js";
 import { istDay, istMinutes, hhmmToMinutes } from "./time.js";
 
 /**
@@ -192,8 +193,50 @@ export class MoodTracker {
       this.mood.verdict = verdict(this.mood, this.threshold);
       this.recordFlow(day, t, stocks);
       this.scan = { ...scanStocks(stocks, t), flow: this.flowView() };
+      const focus = [...this.scan.bull.slice(0, 3), ...this.scan.bear.slice(0, 3)].map(s => s.name);
+      this.warmOrderBlocks(focus);
       return this.mood;
     } finally { this.loading = false; }
+  }
+
+  /**
+   * Order blocks for one stock, from its last ~10 days of 15-minute candles (cached 10 minutes).
+   * Returns { bullish, bearish, price, candles } with the last 60 candles for the chart.
+   */
+  async orderBlocks(name) {
+    this.obCache ??= new Map();
+    const hit = this.obCache.get(name), t = this.now();
+    if (hit && t - hit.at < 600000) return hit.data;
+    if (!this.source.candles) return null;
+    this.universe ??= await this.source.universe();
+    const u = this.universe.find(s => s.name === name);
+    if (!u) return null;
+    const pending = this.obPending?.get(name);
+    if (pending) return pending;
+    (this.obPending ??= new Map());
+    const job = (async () => {
+      const candles = await this.source.candles(u.eq ?? u.fut, t - 10 * 86400000, t, "FIFTEEN_MINUTE");
+      const zones = findOrderBlocks(candles);
+      const data = { name, ...zones, candles: candles.slice(-60).map(c => [c.time, c.open, c.high, c.low, c.close].map((x, i) => i ? Math.round(x * 100) / 100 : x)) };
+      this.obCache.set(name, { at: this.now(), data });
+      return data;
+    })().finally(() => this.obPending.delete(name));
+    this.obPending.set(name, job);
+    return job;
+  }
+
+  /** Load order blocks for the focus stocks in the background, one at a time. */
+  warmOrderBlocks(names) {
+    if (this.warming || !this.source.candles) return;
+    this.warming = true;
+    (async () => { for (const n of names) { try { await this.orderBlocks(n); } catch { /* shown as unavailable */ } } })().finally(() => { this.warming = false; });
+  }
+
+  /** Order-block summary for a stock if already loaded: is the price in or near a zone? */
+  obSummary(name) {
+    const d = this.obCache?.get(name)?.data; if (!d) return null;
+    const b = d.bullish[0], r = d.bearish[0];
+    return { bullish: b ? { low: b.low, high: b.high, distPct: b.distPct, inside: b.inside } : null, bearish: r ? { low: r.low, high: r.high, distPct: r.distPct, inside: r.inside } : null };
   }
 
   /** Each stock's % move through the day (one point per refresh), kept on disk so a restart keeps the day. */

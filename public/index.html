@@ -97,7 +97,11 @@
   .sheet-card { position:absolute; left:0; right:0; bottom:0; max-width:560px; margin:0 auto; background:var(--panel); border-radius:18px 18px 0 0; border:1px solid var(--line); padding:16px 18px 26px; max-height:85vh; overflow:auto; }
   .sheet-card h2 { margin:0; font-size:22px; } .lv { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
   .lv div { background:#21262d; border-radius:10px; padding:8px 10px; font-size:12px; color:var(--muted); } .lv b { display:block; font-size:16px; color:var(--text); } .lv span { display:block; font-size:11px; }
-  .sheet-card > svg { width:100%; height:60px; margin-top:10px; }
+  .obz { margin-top:8px; padding:8px 10px; border-radius:10px; font-size:13px; } .obz span { display:block; font-size:11.5px; color:var(--muted); margin-top:2px; }
+  .obz.g { background:#12301c; } .obz.r { background:#3a1517; }
+  .obtip { margin-top:10px; padding:10px; border-radius:10px; background:#1f2a3a; font-size:13.5px; font-weight:600; }
+  .zchip { display:inline-block; margin-top:4px; padding:1px 7px; border-radius:99px; font-size:10.5px; font-weight:700; }
+  .zchip.g { background:#196c2e; color:#fff; } .zchip.r { background:#8e1c1c; color:#fff; } .zchip.n { background:#30363d; color:var(--muted); }
   .flow { padding:0; overflow:hidden; }
   .flow .hero { padding:14px 16px 12px; background:#21262d; }
   .flow .hero.buy { background:linear-gradient(135deg,#0f3d22,#12261a); } .flow .hero.sell { background:linear-gradient(135deg,#4a1416,#2a1214); }
@@ -340,10 +344,16 @@ function renderFlow() {
     <text x="${L}" y="${H - 6}" fill="#8b949e" font-size="9.5">${tick(0)}</text><text x="${W - R}" y="${H - 6}" fill="#8b949e" font-size="9.5" text-anchor="end">${tick(n)}</text>
   </svg>`;
 }
+function zoneChip(s, g) {
+  const z = g === "g" ? s.ob?.bullish : s.ob?.bearish;
+  if (!s.ob) return "";
+  if (!z) return `<span class="zchip n">no ${g === "g" ? "buy" : "sell"} zone nearby</span>`;
+  return z.inside ? `<span class="zchip ${g}">🎯 in ${g === "g" ? "buy" : "sell"} zone now</span>` : `<span class="zchip n">${g === "g" ? "buy" : "sell"} zone ₹${num(g === "g" ? z.high : z.low, 0)} · ${num(Math.abs(z.distPct), 1)}% away</span>`;
+}
 function renderFocus() {
   const card = (s, g) => { const tag = BU_TAG[s.buildup]; const vw = s.vwap ? (s.ltp >= s.vwap ? "above VWAP" : "below VWAP") : "";
     return `<div class="fc ${g}" data-n="${esc(s.name)}"><div class="t"><span>${esc(s.name)}</span><span class="${s.pct >= 0 ? "up" : "down"}">${pctTxt(s.pct)}</span></div>
-      <div class="m">${tag ? tag[1] + " · " : ""}${vw ? vw + " · " : ""}strength ${s.score}</div>${spark(scan.flow?.paths[s.name], g === "g" ? "#56d364" : "#ff7b72")}</div>`; };
+      <div class="m">${tag ? tag[1] + " · " : ""}${vw ? vw + " · " : ""}strength ${s.score}</div>${zoneChip(s, g)}${spark(scan.flow?.paths[s.name], g === "g" ? "#56d364" : "#ff7b72")}</div>`; };
   $("focus3").innerHTML = `<div class="f3"><div class="f3col"><h4 class="up">🟢 Bullish</h4>${scan.bull.slice(0, 3).map(s => card(s, "g")).join("") || '<div class="empty">None</div>'}</div>
     <div class="f3col"><h4 class="down">🔴 Bearish</h4>${scan.bear.slice(0, 3).map(s => card(s, "r")).join("") || '<div class="empty">None</div>'}</div></div>`;
   $("focus3").querySelectorAll(".fc").forEach(c => c.onclick = () => openStock(c.dataset.n));
@@ -396,7 +406,7 @@ function openStock(name) {
   const big = s.buildup ? `${BU_PLAIN[s.buildup].replace("big players ", "")} (positions ${s.oiPct >= 0 ? "+" : ""}${num(s.oiPct, 1)}%${s.valueCr >= 1 ? ", " + cr(s.valueCr) : ""})` : "Shows from the app's second day";
   $("sheetcard").innerHTML = `<div style="display:flex;justify-content:space-between;align-items:start"><div><h2>${esc(s.name)} ${tag}</h2><div class="muted-s">${esc(s.sector)}</div></div>
     <div style="text-align:right"><b style="font-size:22px">₹${num(s.ltp)}</b><div class="${s.pct >= 0 ? "up" : "down"}" style="font-weight:800">${pctTxt(s.pct)}</div></div></div>
-    ${spark(scan.flow?.paths[s.name], s.side === "BULLISH" ? "#56d364" : s.side === "BEARISH" ? "#ff7b72" : "#8b949e", 320, 60).replace('style=""', "")}
+    <div id="obchart"><div class="muted-s" style="padding:14px 0">Loading chart and order blocks…</div></div>
     <div class="lv"><div>VWAP (today's average price)<b>${s.vwap ? "₹" + num(s.vwap) : "—"}</b>${s.vwap ? `<span class="${s.ltp >= s.vwap ? "up" : "down"}">price is ${s.ltp >= s.vwap ? "above" : "below"} it</span>` : ""}</div>
       <div>${s.side === "BEARISH" ? "Watch zone (bounce back up to)" : "Watch zone (dip back down to)"}<b>${s.vwap ? "₹" + num(s.vwap) : "—"}</b><span>big players often defend VWAP</span></div>
       <div>Resistance (today's high)<b>${s.high ? "₹" + num(s.high) : "—"}</b></div><div>Support (today's low)<b>${s.low ? "₹" + num(s.low) : "—"}</b></div>
@@ -406,6 +416,34 @@ function openStock(name) {
     <div class="muted-s" style="margin-top:12px">If you trade it yourself: ${s.side === "BEARISH" ? "a bounce up to VWAP that fails is the safer entry; the loss level is above today's high" : s.side === "BULLISH" ? "a dip to VWAP that holds is the safer entry; the loss level is below today's low" : "this stock has no clear direction right now; better to skip it"}. MarketPilot's tested buy/sell alerts are for Nifty, Sensex and commodities.</div>
     <button style="margin-top:14px;width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:#21262d;color:var(--text);font-weight:700" onclick="$('sheet').hidden=true">Close</button>`;
   $("sheet").hidden = false;
+  loadOrderBlocks(s);
+}
+const obZoneTxt = z => `₹${num(z.low)} – ₹${num(z.high)}`;
+async function loadOrderBlocks(s) {
+  let d = null;
+  try { const r = await fetch(`/api/orderblocks?name=${encodeURIComponent(s.name)}`); d = await r.json(); } catch {}
+  const el = $("obchart"); if (!el) return;
+  if (!d || d.error || !d.candles?.length) { el.innerHTML = `<div class="muted-s" style="padding:10px 0">Order blocks not available right now${d?.error ? " (" + esc(d.error) + ")" : ""}.</div>`; return; }
+  const W = 340, H = 170, L = 4, R = 54, T = 6, B = 16, cs = d.candles;
+  const zones = [...d.bullish, ...d.bearish];
+  const lo = Math.min(...cs.map(c => c[3]), ...zones.map(z => z.low)), hi = Math.max(...cs.map(c => c[2]), ...zones.map(z => z.high)), sp = hi - lo || 1;
+  const Y = v => T + ((hi - v) / sp) * (H - T - B), cw = (W - L - R) / cs.length;
+  const xOf = time => { const i = cs.findIndex(c => c[0] >= time); return L + (i < 0 ? 0 : i) * cw; };
+  const rect = z => { const x = xOf(z.time), g = z.side === "BULLISH"; return `<rect x="${x.toFixed(1)}" y="${Y(z.high).toFixed(1)}" width="${(W - R - x).toFixed(1)}" height="${Math.max(2, Y(z.low) - Y(z.high)).toFixed(1)}" fill="${g ? "#2ea043" : "#e5534b"}" fill-opacity=".22" stroke="${g ? "#2ea043" : "#e5534b"}" stroke-dasharray="3 2"/>
+    <text x="${W - R + 3}" y="${(Y((z.low + z.high) / 2) + 3).toFixed(1)}" fill="${g ? "#56d364" : "#ff7b72"}" font-size="9.5" font-weight="700">${g ? "BUY" : "SELL"} ${num(z.high, 0)}</text>`; };
+  const candle = (c, i) => { const [t, o, h, l, cl] = c, x = L + i * cw + cw / 2, up = cl >= o, col = up ? "#2ea043" : "#e5534b";
+    return `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${Y(h).toFixed(1)}" y2="${Y(l).toFixed(1)}" stroke="${col}"/><rect x="${(x - cw * 0.35).toFixed(1)}" y="${Y(Math.max(o, cl)).toFixed(1)}" width="${(cw * 0.7).toFixed(1)}" height="${Math.max(1, Math.abs(Y(o) - Y(cl))).toFixed(1)}" fill="${col}"/>`; };
+  const day = ms => new Date(ms).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
+  const line = (z, g) => `<div class="obz ${g ? "g" : "r"}"><b>${g ? "🟩 Buy zone" : "🟥 Sell zone"}: ${obZoneTxt(z)}</b>
+    <span>${z.inside ? "Price is IN this zone now" : `${Math.abs(z.distPct)}% ${g ? "below" : "above"} the price`} · formed ${day(z.time)} · ${z.tested ? "tested once already" : "not tested yet (stronger)"}</span></div>`;
+  const tip = s.side === "BULLISH" ? (d.bullish[0] ? `Bullish stock: wait for a dip into the buy zone (${obZoneTxt(d.bullish[0])}). Loss level just below ₹${num(d.bullish[0].low)}.` : "Bullish stock, but no buy zone nearby: don't chase it.")
+    : s.side === "BEARISH" ? (d.bearish[0] ? `Bearish stock: wait for a rise into the sell zone (${obZoneTxt(d.bearish[0])}). Loss level just above ₹${num(d.bearish[0].high)}.` : "Bearish stock, but no sell zone nearby: don't chase it.") : "No clear direction: better to skip this one.";
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;margin-top:10px">${zones.map(rect).join("")}${cs.map(candle).join("")}
+    <line x1="${L}" x2="${W - R}" y1="${Y(d.price)}" y2="${Y(d.price)}" stroke="#e6edf3" stroke-opacity=".5" stroke-dasharray="2 3"/>
+    <text x="${L}" y="${H - 3}" fill="#8b949e" font-size="9">${day(cs[0][0])}</text><text x="${W - R}" y="${H - 3}" fill="#8b949e" font-size="9" text-anchor="end">15-min candles · now</text></svg>
+    ${d.bullish.map(z => line(z, true)).join("")}${d.bearish.map(z => line(z, false)).join("")}
+    ${zones.length ? "" : '<div class="muted-s">No fresh order blocks in the last 10 days.</div>'}
+    <div class="obtip">👉 ${esc(tip)}</div>`;
 }
 
 // ---- Safety Shield ----

@@ -104,7 +104,16 @@ export function startServer(desk, { port, host, password, dataDir }) {
     if (url.pathname === "/login") { res.writeHead(303, { Location: "/" }); return res.end(); }
 
     if (url.pathname === "/") return send(res, 200, "text/html; charset=utf-8", readFileSync(path.join(PUBLIC, "index.html")));
-    if (url.pathname === "/api/scanner") return send(res, 200, "application/json", JSON.stringify(desk.moodTracker?.scan ?? null));
+    if (url.pathname === "/api/scanner") {
+      const scan = desk.moodTracker?.scan ?? null;
+      if (scan) for (const s of [...scan.bull, ...scan.bear]) s.ob = desk.moodTracker.obSummary(s.name);
+      return send(res, 200, "application/json", JSON.stringify(scan));
+    }
+    if (url.pathname === "/api/orderblocks") {
+      const name = (url.searchParams.get("name") || "").toUpperCase().replace(/[^A-Z0-9&-]/g, "");
+      try { return send(res, 200, "application/json", JSON.stringify(await desk.moodTracker?.orderBlocks(name) ?? null)); }
+      catch (e) { return send(res, 200, "application/json", JSON.stringify({ error: e.message })); }
+    }
     if (url.pathname === "/api/state") return send(res, 200, "application/json", JSON.stringify(desk.snapshot()));
     if (url.pathname === "/api/events") {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no", ...secureHeaders });

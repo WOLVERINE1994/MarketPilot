@@ -49,7 +49,7 @@ test("mood tracker: breadth from share prices, build-up from Angel's list or our
   assert.deepEqual(mood.counts, { "Long build-up": 1, "Short covering": 0, "Short build-up": 1, "Long unwinding": 1 });
   assert.equal(mood.topUp[0].name, "A"); assert.equal(mood.topDown[0].name, "C");
   assert.equal(m.fresh().label, "BEARISH");
-  t += 60000; assert.equal(await m.refresh(), mood); // throttled
+  t += 30000; assert.equal(await m.refresh(), mood); // throttled
   t = istToMs("2026-12-28", "16:30"); assert.equal(await m.refresh(), mood); // market closed: no refresh
   assert.equal(m.fresh(), null);
   // Angel's list wins for the stocks it covers.
@@ -134,4 +134,20 @@ test("stock scanner: strength score, choppy filter, ranked boards and sector flo
   assert.deepEqual(scan.bull.map(s => [s.rank, s.name]), [[1, "SBIN"], [2, "HDFCBANK"]]);
   assert.equal(scan.bear[0].sector, "IT");
   assert.deepEqual(scan.sectors.map(g => [g.sector, g.flowCr]), [["Banks", 130], ["FMCG", 0], ["IT", -60]]);
+});
+
+test("order flow: each stock's move recorded every refresh, kept across a restart, thinned for the screen", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "flow-"));
+  let t = istToMs("2026-12-29", "09:20"), px = 101;
+  const u = [{ name: "SBIN", eq: { exch: "NSE", token: "e0" }, fut: { exch: "NFO", token: "f0" } }];
+  const source = { universe: async () => u, previousOi: async () => ({}), quotes: async insts => new Map(insts.map(i => [`${i.exch}|${i.token}`, i.exch === "NSE" ? { ltp: px, prevClose: 100, vwap: 100.5, high: px, low: 99 } : { oi: 0 }])) };
+  const m = new MoodTracker(source, { dataDir: dir, now: () => t });
+  for (let i = 0; i < 4; i++) { await m.refresh(); t += 60000; px += 0.5; }
+  assert.deepEqual(m.scan.flow.paths.SBIN, [1, 1.5, 2, 2.5]);
+  assert.equal(m.scan.flow.bull.at(-1), 1);
+  const m2 = new MoodTracker(source, { dataDir: dir, now: () => t }); // restart: saved at refresh 1 and 4
+  await m2.refresh();
+  assert.deepEqual(m2.scan.flow.paths.SBIN, [1, 1.5, 2, 2.5, 3]);
+  m.flow.times = Array.from({ length: 300 }, (_, i) => i); m.flow.bull = m.flow.bear = m.flow.times; m.flow.paths = { SBIN: m.flow.times };
+  assert.ok(m.flowView().times.length <= 81);
 });

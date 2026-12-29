@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { sectorOf } from "./sectors.js";
+import { findOrderBlocks } from "./orderblocks.js";
 import { istDay, istMinutes, hhmmToMinutes } from "./time.js";
 
 /**
@@ -72,10 +73,13 @@ export function scoreStock(s) {
   const side = s.pct > 0 ? "BULLISH" : s.pct < 0 ? "BEARISH" : null;
   if (!side) return { side: "CHOPPY", score: 0 };
   const clamp = x => Math.max(0, Math.min(1, x));
-  let score = clamp(Math.abs(s.pct) / 3) * 40;
+  // With VWAP (the day's average price): move 35, big players 25, day range 20, VWAP 20; without it 40/30/30.
+  const hasVwap = s.vwap > 0 && s.ltp > 0, w = hasVwap ? [35, 25, 20, 20] : [40, 30, 30, 0];
+  let score = clamp(Math.abs(s.pct) / 3) * w[0];
   const fresh = s.buildup === "Long build-up" || s.buildup === "Short build-up", closing = s.buildup === "Short covering" || s.buildup === "Long unwinding";
-  if (s.oiPct != null && (fresh || closing)) score += clamp(Math.abs(s.oiPct) / 5) * (fresh ? 30 : 15);
-  if (s.high > s.low && s.ltp) score += clamp(side === "BULLISH" ? (s.ltp - s.low) / (s.high - s.low) : (s.high - s.ltp) / (s.high - s.low)) * 30;
+  if (s.oiPct != null && (fresh || closing)) score += clamp(Math.abs(s.oiPct) / 5) * (fresh ? w[1] : w[1] / 2);
+  if (s.high > s.low && s.ltp) score += clamp(side === "BULLISH" ? (s.ltp - s.low) / (s.high - s.low) : (s.high - s.ltp) / (s.high - s.low)) * w[2];
+  if (hasVwap) score += clamp((((s.ltp - s.vwap) / s.vwap) * 100 * (side === "BULLISH" ? 1 : -1)) / 0.5) * w[3];
   score = Math.round(score);
   return { side: Math.abs(s.pct) < 0.3 || score < 25 ? "CHOPPY" : side, score };
 }
@@ -112,7 +116,7 @@ export function moodBlocks(side, mood) {
  * optional oiBuildup(datatype) -> [{ symbol, token, pct, oiChange }].
  */
 export class MoodTracker {
-  constructor(source, { dataDir, threshold = 20, everyMs = 180000, now = () => Date.now(), commodities = false } = {}) {
+  constructor(source, { dataDir, threshold = 20, everyMs = 60000, now = () => Date.now(), commodities = false } = {}) {
     Object.assign(this, { source, dataDir, threshold, everyMs, now, commodities });
     this.mood = null; this.loading = false; this.buildupApi = true;
   }
@@ -172,7 +176,7 @@ export class MoodTracker {
         const futPx = fut?.ltp || px.ltp;
         const valueCr = buildup && oiChange != null ? Math.round((Math.abs(oiChange) * futPx) / 1e5) / 100 : 0;
         const row = { name: s.name, ltp: px.ltp, pct: Math.round(pct * 100) / 100, oiPct: oiPct == null ? null : Math.round(oiPct * 10) / 10, buildup, valueCr,
-          open: px.open ?? null, high: px.high ?? null, low: px.low ?? null, prevClose: px.prevClose };
+          open: px.open ?? null, high: px.high ?? null, low: px.low ?? null, vwap: px.vwap ?? null, prevClose: px.prevClose };
         (s.commodity ? commodities : s.index ? indices : stocks).push(row);
       }
       // Save today's OI so tomorrow can compare against it.
@@ -187,9 +191,80 @@ export class MoodTracker {
       this.mood = { ...b, time: t, counts, topUp: sorted.slice(0, 8), topDown: sorted.slice(-8).reverse(), buildupSource: api.size ? "angel" : "own",
         flow, indices, commodities, focusBuy: byMoney("Long build-up"), focusSell: byMoney("Short build-up") };
       this.mood.verdict = verdict(this.mood, this.threshold);
-      this.scan = scanStocks(stocks, t);
+      this.recordFlow(day, t, stocks);
+      this.scan = { ...scanStocks(stocks, t), flow: this.flowView() };
+      const focus = [...this.scan.bull.slice(0, 3), ...this.scan.bear.slice(0, 3)].map(s => s.name);
+      this.warmOrderBlocks(focus);
       return this.mood;
     } finally { this.loading = false; }
+  }
+
+  /**
+   * Order blocks for one stock, from its last ~10 days of 15-minute candles (cached 10 minutes).
+   * Returns { bullish, bearish, price, candles } with the last 60 candles for the chart.
+   */
+  async orderBlocks(name) {
+    this.obCache ??= new Map();
+    const hit = this.obCache.get(name), t = this.now();
+    if (hit && t - hit.at < 600000) return hit.data;
+    if (!this.source.candles) return null;
+    this.universe ??= await this.source.universe();
+    const u = this.universe.find(s => s.name === name);
+    if (!u) return null;
+    const pending = this.obPending?.get(name);
+    if (pending) return pending;
+    (this.obPending ??= new Map());
+    const job = (async () => {
+      const candles = await this.source.candles(u.eq ?? u.fut, t - 10 * 86400000, t, "FIFTEEN_MINUTE");
+      const zones = findOrderBlocks(candles);
+      const data = { name, ...zones, candles: candles.slice(-60).map(c => [c.time, c.open, c.high, c.low, c.close].map((x, i) => i ? Math.round(x * 100) / 100 : x)) };
+      this.obCache.set(name, { at: this.now(), data });
+      return data;
+    })().finally(() => this.obPending.delete(name));
+    this.obPending.set(name, job);
+    return job;
+  }
+
+  /** Load order blocks for the focus stocks in the background, one at a time. */
+  warmOrderBlocks(names) {
+    if (this.warming || !this.source.candles) return;
+    this.warming = true;
+    (async () => { for (const n of names) { try { await this.orderBlocks(n); } catch { /* shown as unavailable */ } } })().finally(() => { this.warming = false; });
+  }
+
+  /** Order-block summary for a stock if already loaded: is the price in or near a zone? */
+  obSummary(name) {
+    const d = this.obCache?.get(name)?.data; if (!d) return null;
+    const b = d.bullish[0], r = d.bearish[0];
+    return { bullish: b ? { low: b.low, high: b.high, distPct: b.distPct, inside: b.inside } : null, bearish: r ? { low: r.low, high: r.high, distPct: r.distPct, inside: r.inside } : null };
+  }
+
+  /** Each stock's % move through the day (one point per refresh), kept on disk so a restart keeps the day. */
+  recordFlow(day, t, stocks) {
+    const file = this.dataDir ? path.join(this.dataDir, `flow-${day}.json`) : null;
+    if (this.flow?.day !== day) {
+      this.flow = { day, times: [], paths: {}, bull: [], bear: [] };
+      if (file) try { const f = JSON.parse(readFileSync(file, "utf8")); if (f.day === day) this.flow = f; } catch { /* first refresh today */ }
+    }
+    const f = this.flow, i = f.times.length;
+    f.times.push(t);
+    let bull = 0, bear = 0;
+    for (const s of stocks) {
+      (f.paths[s.name] ??= []).length = i; // a stock missing earlier gets gaps (null)
+      f.paths[s.name].push(s.pct);
+      const sc = scoreStock(s).side; if (sc === "BULLISH") bull++; else if (sc === "BEARISH") bear++;
+    }
+    f.bull.push(bull); f.bear.push(bear);
+    if (file && i % 3 === 0) { mkdirSync(this.dataDir, { recursive: true }); writeFileSync(file, JSON.stringify(f)); }
+  }
+
+  /** The day's flow for the screen, thinned to at most 80 points. */
+  flowView(maxPoints = 80) {
+    const f = this.flow; if (!f?.times.length) return null;
+    const n = f.times.length, step = Math.max(1, Math.ceil(n / maxPoints));
+    const idx = []; for (let i = 0; i < n; i += step) idx.push(i); if (idx.at(-1) !== n - 1) idx.push(n - 1);
+    const pick = a => idx.map(i => a[i] ?? null);
+    return { times: pick(f.times), bull: pick(f.bull), bear: pick(f.bear), paths: Object.fromEntries(Object.entries(f.paths).map(([k, a]) => [k, pick(a).map(x => x == null ? null : Math.round(x * 100) / 100)])) };
   }
 
   /** The stock-market mood if it is recent enough to act on (within 10 minutes, today, NSE open). */

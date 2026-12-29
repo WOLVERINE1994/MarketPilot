@@ -36,7 +36,7 @@ export class Desk extends EventEmitter {
     const hasIndex = config.products.some(k => PRODUCTS[k]?.kind === "INDEX");
     const hasCommodity = config.products.some(k => PRODUCTS[k]?.kind === "COMMODITY");
     this.moodTracker = config.marketMood && (hasIndex || hasCommodity) && feed.universe
-      ? new MoodTracker({ universe: () => feed.universe(), quotes: i => feed.quotes(i), oiBuildup: feed.oiBuildup ? t => feed.oiBuildup(t) : null, ...(feed.previousOi ? { previousOi: () => feed.previousOi() } : {}) },
+      ? new MoodTracker({ universe: () => feed.universe(), quotes: i => feed.quotes(i), oiBuildup: feed.oiBuildup ? t => feed.oiBuildup(t) : null, ...(feed.previousOi ? { previousOi: () => feed.previousOi() } : {}), ...(feed.candles ? { candles: (i, f, t, iv) => feed.candles(i, f, t, iv) } : {}) },
         { dataDir: config.dataDir, threshold: config.moodThreshold, now: () => this.now(), commodities: hasCommodity })
       : null;
   }

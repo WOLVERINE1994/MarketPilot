@@ -22,6 +22,7 @@ export class AngelFeed {
   now() { return Date.now(); }
   contracts(productKeys) { return this.client.instruments(productKeys); }
   history(inst, from, to) { return this.client.candles(inst, from, to); }
+  candles(inst, from, to, interval) { return this.client.candles(inst, from, to, interval); }
   quotes(instruments) { return this.client.quotes(instruments); }
   funds() { return this.client.funds(); }
   universe() { return this.client.fnoUniverse(); }
@@ -147,6 +148,20 @@ export class DemoFeed {
     }
     return [...this.indexFuts.map(({ name, index, commodity, fut }) => ({ name, ...(index ? { index } : { commodity }), fut })), ...this.stocks.map(({ name, eq, fut }) => ({ name, eq, fut }))];
   }
+  /** Demo 15-minute candles for a stock: a random walk with a few sharp moves, ending at today's price. */
+  async candles(inst, from, to) {
+    const s = this.stocks?.find(x => x.eq.token === inst.token); if (!s) return [];
+    const now = this.stockQuote(`NSE|${inst.token}`, to)?.ltp ?? s.prevClose;
+    let seed = Number(inst.token) % 9973 + 1; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const out = []; let p = 100;
+    for (let i = 0; i < 160; i++) {
+      const jump = r() < 0.06 ? (r() < 0.5 ? -1 : 1) * 2.2 : 0;
+      const o = p; p = p * (1 + (r() - 0.5) * 0.008 + jump * 0.004);
+      out.push({ time: to - (160 - i) * 900000, open: o, high: Math.max(o, p) * (1 + r() * 0.002), low: Math.min(o, p) * (1 - r() * 0.002), close: p });
+    }
+    const k = now / p;
+    return out.map(c => ({ time: c.time, open: c.open * k, high: c.high * k, low: c.low * k, close: c.close * k }));
+  }
   /** Yesterday's open interest per future (the real app saves this itself each day). */
   async previousOi() { return Object.fromEntries([...(this.stocks ?? []), ...(this.indexFuts ?? [])].map(s => [s.fut.token, s.oi0])); }
   stockQuote(key, now) {
@@ -163,7 +178,7 @@ export class DemoFeed {
     const ltp = Math.round(s.prevClose * (1 + pct / 100) * 20) / 20;
     s.open ??= Math.round(s.prevClose * (1 + s.own * 0.001) * 20) / 20;
     s.high = Math.max(s.high ?? s.open, ltp); s.low = Math.min(s.low ?? s.open, ltp);
-    return { key, exch, token, ltp, prevClose: s.prevClose, open: s.open, high: Math.round(s.high * 1.002 * 20) / 20, low: Math.round(s.low * 0.998 * 20) / 20, oi: Math.round(s.oi0 * (1 + (s.oiDir * (0.5 + Math.abs(pct) * 2)) / 100)), time: now };
+    return { key, exch, token, ltp, prevClose: s.prevClose, open: s.open, high: Math.round(s.high * 1.002 * 20) / 20, low: Math.round(s.low * 0.998 * 20) / 20, vwap: Math.round(((s.open + ltp + s.high + s.low) / 4) * 20) / 20, oi: Math.round(s.oi0 * (1 + (s.oiDir * (0.5 + Math.abs(pct) * 2)) / 100)), time: now };
   }
   async oiBuildup() { throw new Error("not available in demo"); }
   async quotes(instruments) {

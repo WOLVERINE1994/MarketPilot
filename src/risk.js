@@ -15,9 +15,9 @@ const roundTick = (n, tick) => Math.max(tick, Math.round(Math.round(n / tick) * 
  * Option levels are estimated from the chart stop/target using an assumed delta
  * (ATM ≈ 0.5); real premiums also move with time decay and volatility.
  */
-export function planTrade({ product, multiplier = product.multiplier, entry, risk: cfg, moneyness = "ATM", option = null, premium = null, day = { pnl: 0, trades: 0 }, extraSkip = [] }) {
+export function planTrade({ product, multiplier = product.multiplier, entry, risk: cfg, moneyness = "ATM", option = null, premium = null, day = { pnl: 0, trades: 0 }, extraSkip = [], extraCareful = [] }) {
   const stopDist = Math.abs(entry.price - entry.stop);
-  const warnings = [], skip = [...extraSkip], careful = [];
+  const warnings = [], skip = [...extraSkip], careful = [...extraCareful];
   const maxLots = cfg.maxLots ?? 5;
   const maxMoney = cfg.capital * (cfg.maxMoneyPerTradePct ?? 100) / 100;
   const budgetForLoss = Math.max(0, cfg.maxLossPerTrade - cfg.costPerTrade);

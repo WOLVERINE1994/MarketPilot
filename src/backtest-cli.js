@@ -7,6 +7,8 @@ import { selectContracts, parseInstruments } from "./contracts.js";
 import { backtest, applyDailyRules, stats as summarize, optimize, defaultGrid } from "./backtest.js";
 import { istDay, istClock } from "./time.js";
 import { aggregate } from "./candles.js";
+import { breadthHistory, applyMoodFilter } from "./mood.js";
+import { applyShield } from "./shield.js";
 
 // Usage:
 //   npm run backtest -- --product CRUDEOILM --days 60
@@ -16,6 +18,7 @@ import { aggregate } from "./candles.js";
 //   npm run backtest -- --product NIFTY --days 120 --timeframe 15 --atr-stop 1.2 --rr 2.5   (compare settings)
 //   npm run backtest -- --product NIFTY --days 120 --compare   (breakeven+costs / trailing / pullback, side by side)
 //   npm run backtest -- --product SENSEX --days 120 --optimize   (search ~70 settings, learn/check split)
+//   npm run backtest -- --product NIFTY --days 120 --mood   (does the Market Mood filter help?)
 //   flags: --cover-costs  --trail 1  --pullback  --entry-end 13:30
 // CSV columns: time,open,high,low,close[,volume]  (time as ISO or "YYYY-MM-DD HH:MM" IST)
 const argv = process.argv.slice(2);
@@ -53,12 +56,47 @@ async function fromAngel(days) {
   return candles;
 }
 
+let clientPromise = null;
+function angel() {
+  clientPromise ??= (async () => {
+    const client = new SmartApiClient(config.angel, { dataDir: config.dataDir, askTotp: async () => {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      try { return (await rl.question("Angel One TOTP code: ")).trim(); } finally { rl.close(); }
+    } });
+    await client.login();
+    return client;
+  })();
+  return clientPromise;
+}
+
+/**
+ * Market breadth for past days (every F&O stock's 15-minute candles), saved as it loads so an
+ * interrupted run continues where it stopped, and reused for the rest of the day.
+ */
+async function loadBreadth(days) {
+  const file = path.join(config.dataDir, `breadth-${days}d.json`), today = istDay(Date.now());
+  let saved = { day: today, done: {} };
+  try { const s = JSON.parse(readFileSync(file, "utf8")); if (s.day === today) saved = s; } catch { /* first run */ }
+  const client = await angel();
+  const universe = await client.fnoUniverse();
+  const todo = universe.filter(u => !saved.done[u.name]);
+  if (todo.length) console.log(`Loading market breadth for ${universe.length} F&O stocks (${todo.length} to go; about ${Math.ceil(todo.length * 3.2 / 60)} min the first time, then saved for today)…`);
+  const to = Date.now(), from = to - (days + 3) * 86400000;
+  let n = 0;
+  for (const u of todo) {
+    try { saved.done[u.name] = (await client.candles(u.eq, from, to, "FIFTEEN_MINUTE")).map(c => ({ time: c.time, close: c.close })); }
+    catch (e) { saved.done[u.name] = []; console.log(`  (skipped ${u.name}: ${e.message})`); }
+    if (++n % 10 === 0 || n === todo.length) {
+      process.stdout.write(`  ${universe.length - todo.length + n}/${universe.length} stocks\r`);
+      mkdirSync(config.dataDir, { recursive: true }); writeFileSync(file, JSON.stringify(saved));
+    }
+  }
+  if (todo.length) console.log("");
+  return breadthHistory(Object.values(saved.done).filter(a => a.length));
+}
+
 async function downloadFromAngel(days) {
-  const client = new SmartApiClient(config.angel, { dataDir: config.dataDir, askTotp: async () => {
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
-    try { return (await rl.question("Angel One TOTP code: ")).trim(); } finally { rl.close(); }
-  } });
-  await client.login();
+  const client = await angel();
   const rows = await client.instruments([productKey]);
   const today = istDay(Date.now());
   const sel = selectContracts(rows, product, today, { skipExpiryDay: config.skipExpiryDay });
@@ -137,6 +175,18 @@ const block = (title, st) => {
 console.log(`\n=== Backtest: ${product.label} · ${mode} · lot ${lotSize} · ${strategy.timeframe}m candles · stop ${strategy.atrStop}×ATR · target ${strategy.riskReward}R · ${istDay(candles[0].time)} → ${istDay(candles.at(-1).time)} ===`);
 block("Every signal", stats);
 block(`Following your daily rules (stop after -₹${config.risk.dailyLossLimit} or ${config.risk.maxTradesPerDay} trades a day; ${skipped.length} signals skipped)`, ruled);
+{
+  const sh = applyShield(taken, { capital: config.risk.capital, rules: { ...config.shield, on: true }, productKey: product.key, kind: product.kind });
+  const shielded = summarize(sh.taken, aggregate(candles, strategy.timeframe));
+  block(`With Safety Shield (stop after ${config.shield.lossesInRow} losses in a row, ${config.shield.weeklyLossPct}% weekly limit, profit protection, auto-pause, news times; ${sh.skipped.length} more signals skipped)`, shielded);
+  const keep = ruled.net > 0 ? Math.round((shielded.net / ruled.net) * 100) : null;
+  console.log(`\nSafety Shield: worst dip ${money(ruled.maxDrawdown)} → ${money(shielded.maxDrawdown)}, worst day ${money(ruled.worstDay)} → ${money(shielded.worstDay)}, net ${money(ruled.net)} → ${money(shielded.net)}${keep !== null ? ` (keeps ${keep}% of the profit)` : ""}.`);
+  if (!sh.skipped.length) console.log("The shield didn't need to step in on this data. Keep it on: it is there for the bad weeks.");
+  else if (shielded.net >= ruled.net && shielded.maxDrawdown <= ruled.maxDrawdown) console.log("✅ The shield made more money AND smaller dips here. Keep SAFETY_SHIELD on.");
+  else if (shielded.maxDrawdown < ruled.maxDrawdown && (keep ?? 0) >= 70) console.log("✅ The shield cut the dips and kept most of the profit. Keep SAFETY_SHIELD on.");
+  else if (shielded.net < ruled.net * 0.7 && ruled.net > 0) console.log("⚠️ The shield cost a lot of profit here. Send me this screen and I'll tune it for this instrument.");
+  else console.log("The shield made little difference here. Keep it on: it is there for the bad weeks.");
+}
 if (mode === "OPTIONS") console.log("Note: option results are estimated from futures moves × delta 0.5 and ignore time decay — expect real results to be somewhat worse.");
 if (argv.includes("--compare")) {
   // Same data, same daily rules: switch each improvement on, one at a time and all together.
@@ -157,6 +207,28 @@ if (argv.includes("--compare")) {
   }
   console.log("Pick a change only if it improves Net AND doesn't worsen MaxDD much. Then set it in .env:");
   console.log("  BREAKEVEN_COVER_COSTS=true   TRAIL_ATR=1   PULLBACK_ENTRIES=true");
+}
+if (argv.includes("--mood")) {
+  if (product.kind !== "INDEX") { console.log("The mood filter is for index alerts (Nifty, Sensex…)."); process.exit(0); }
+  if (opt("csv")) { console.log("--mood needs Angel One data (not --csv)."); process.exit(0); }
+  const history = await loadBreadth(days);
+  const run = thr => {
+    const { kept, skipped: moodSkipped } = thr === null ? { kept: trades, skipped: [] } : applyMoodFilter(trades, history, thr);
+    return { st: summarize(applyDailyRules(kept, config.risk).taken), moodSkipped: moodSkipped.length };
+  };
+  const base = run(null);
+  console.log(`\n=== Market mood filter (following your daily rules) ===`);
+  console.log("Setting                         Trades  Win%   Net        MaxDD     Streak  Alerts skipped by mood");
+  const line = (name, r) => console.log(`${name.padEnd(32)}${String(r.st.trades).padStart(6)}  ${String(r.st.winRate ?? "—").padStart(5)}  ${money(r.st.net).padStart(9)}  ${money(r.st.maxDrawdown).padStart(9)}  ${String(r.st.worstLosingStreak).padStart(5)}  ${r.moodSkipped}`);
+  line("Without mood filter", base);
+  let best = null;
+  for (const thr of [10, 20, 30]) {
+    const r = run(thr);
+    line(`With mood filter (strength ${thr})`, r);
+    if (r.st.net > base.st.net && r.st.maxDrawdown <= base.st.maxDrawdown * 1.1 && (!best || r.st.net > best.r.st.net)) best = { thr, r };
+  }
+  if (best) console.log(`\n✅ The mood filter helped. Add to .env and restart:\n  MOOD_FILTER=true\n  MOOD_THRESHOLD=${best.thr}`);
+  else console.log("\n❌ The mood filter did not improve results here. Keep MOOD_FILTER off (the mood still shows on the dashboard).");
 }
 console.log("Past results do not guarantee future results.\n");
 mkdirSync(config.dataDir, { recursive: true });

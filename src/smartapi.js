@@ -99,20 +99,43 @@ export class SmartApiClient {
     return { available: net, cash: n(data?.availablecash), used: n(data?.utiliseddebits), time: Date.now() };
   }
 
-  /** Instrument rows (futures, options, index rows) for the configured products, cached on disk once per IST day. */
-  async instruments(productKeys) {
-    const file = path.join(this.dataDir, "instruments.json");
+  /** Angel One's full instrument list, downloaded once per IST day and kept on disk. */
+  async master() {
+    const day = istDay(Date.now());
+    if (this.masterCache?.day === day) return this.masterCache.rows;
+    const file = path.join(this.dataDir, "master.json");
     try {
       const cached = JSON.parse(await readFile(file, "utf8"));
-      if (cached.day === istDay(Date.now()) && productKeys.every(k => cached.products.includes(k))) return cached.rows;
+      if (cached.day === day) { this.masterCache = cached; return cached.rows; }
     } catch { /* no cache yet */ }
     const res = await this.fetch(MASTER_URL, { signal: AbortSignal.timeout(180000) });
     if (!res.ok) throw new SmartApiError(`Instrument master download failed: ${res.status}`);
     const all = await res.json();
-    const rows = all.filter(r => productKeys.includes(r.name) && (["MCX", "NFO", "BFO"].includes(r.exch_seg) || r.instrumenttype === "AMXIDX"));
+    // Keep only what MarketPilot uses: derivatives, index rows and NSE stocks.
+    const rows = all.filter(r => ["MCX", "NFO", "BFO"].includes(r.exch_seg) || r.instrumenttype === "AMXIDX" || (r.exch_seg === "NSE" && /-EQ$/.test(r.symbol)));
     await mkdir(this.dataDir, { recursive: true });
-    await writeFile(file, JSON.stringify({ day: istDay(Date.now()), products: productKeys, rows }));
+    await writeFile(file, JSON.stringify({ day, rows }));
+    this.masterCache = { day, rows };
     return rows;
+  }
+
+  /** Instrument rows (futures, options, index rows) for the configured products. */
+  async instruments(productKeys) {
+    return (await this.master()).filter(r => productKeys.includes(r.name) && (["MCX", "NFO", "BFO"].includes(r.exch_seg) || r.instrumenttype === "AMXIDX"));
+  }
+
+  /** All F&O stocks: their NSE share and nearest stock future (for Market Mood). */
+  async fnoUniverse() {
+    return buildFnoUniverse(await this.master(), istDay(Date.now()));
+  }
+
+  /**
+   * Angel One's OI build-up list for stock futures: "Long Built Up", "Short Built Up",
+   * "Short Covering" or "Long Unwinding" (NEAR expiry).
+   */
+  async oiBuildup(datatype, expirytype = "NEAR") {
+    const data = await this.post("/rest/secure/angelbroking/marketData/v1/OIBuildup", { expirytype, datatype }, { timeout: 10000 });
+    return (data ?? []).map(r => ({ symbol: r.tradingSymbol, token: String(r.symbolToken), ltp: Number(r.ltp), pct: Number(r.percentChange), oi: Number(r.opnInterest), oiChange: Number(r.netChangeOpnInterest) }));
   }
 
   /** FULL quotes (LTP, depth, volume). `instruments` = [{ exch, token }]; result keyed by "EXCH|token". */
@@ -145,7 +168,9 @@ export class SmartApiClient {
    * data per request, so longer ranges are fetched in chunks.
    */
   async candles(inst, fromMs, toMs, interval = "ONE_MINUTE") {
-    const chunk = 25 * 86400000, result = [];
+    // Angel One caps days per request by candle size; stay under each cap.
+    const days = { ONE_MINUTE: 25, THREE_MINUTE: 55, FIVE_MINUTE: 90, TEN_MINUTE: 90, FIFTEEN_MINUTE: 180, THIRTY_MINUTE: 180, ONE_HOUR: 380, ONE_DAY: 1900 }[interval] ?? 25;
+    const chunk = days * 86400000, result = [];
     for (let start = fromMs; start < toMs; start += chunk) {
       const end = Math.min(toMs, start + chunk);
       await this.waitForHistorySlot();
@@ -157,6 +182,32 @@ export class SmartApiClient {
     const seen = new Set();
     return result.filter(c => Number.isFinite(c.time) && !seen.has(c.time) && seen.add(c.time)).sort((a, b) => a.time - b.time);
   }
+}
+
+/** F&O stock universe from instrument rows: one entry per stock with its NSE share and nearest future. */
+export function buildFnoUniverse(rows, today) {
+  const futs = new Map(), idx = new Map();
+  const INDEX = { NFO: ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"], BFO: ["SENSEX", "BANKEX"] };
+  // Big MCX contracts (where big players trade; the minis follow them).
+  const COMMODITY = ["CRUDEOIL", "SILVER", "GOLD", "NATURALGAS"];
+  const com = new Map();
+  for (const r of rows) {
+    const isCom = r.exch_seg === "MCX" && r.instrumenttype === "FUTCOM" && COMMODITY.includes(r.name);
+    const isIdx = isCom || (r.instrumenttype === "FUTIDX" && INDEX[r.exch_seg]?.includes(r.name));
+    if (!isIdx && (r.exch_seg !== "NFO" || r.instrumenttype !== "FUTSTK")) continue;
+    const m = /^(\d{2})([A-Z]{3})(\d{4})$/.exec(r.expiry ?? "");
+    if (!m) continue;
+    const expiry = `${m[3]}-${String(["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"].indexOf(m[2]) + 1).padStart(2, "0")}-${m[1]}`;
+    if (expiry < today) continue;
+    const map = isCom ? com : isIdx ? idx : futs, cur = map.get(r.name);
+    if (!cur || expiry < cur.expiry) map.set(r.name, { exch: r.exch_seg, token: String(r.token), symbol: r.symbol, expiry, lotSize: Number(r.lotsize) });
+  }
+  const eq = new Map(rows.filter(r => r.exch_seg === "NSE" && /-EQ$/.test(r.symbol)).map(r => [r.symbol.replace(/-EQ$/, ""), { exch: "NSE", token: String(r.token), symbol: r.symbol }]));
+  return [
+    ...[...idx.entries()].map(([name, fut]) => ({ name, index: true, fut })),
+    ...[...com.entries()].map(([name, fut]) => ({ name, commodity: true, fut })),
+    ...[...futs.entries()].filter(([name]) => eq.has(name)).map(([name, fut]) => ({ name, eq: eq.get(name), fut })).sort((a, b) => a.name.localeCompare(b.name)),
+  ];
 }
 
 /** "16-Nov-2026 14:05:31" (IST) -> epoch ms. */

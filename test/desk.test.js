@@ -352,3 +352,27 @@ test("SmartAPI funds() reads your available money from Angel One (read-only RMS)
   const rms = calls.find(c => c.url.endsWith("/user/v1/getRMS"));
   assert.equal(rms.method, "GET"); assert.equal(rms.body, undefined);
 });
+
+test("mood filter: an index CALL alert is skipped when most stocks are falling, and alerts show the mood", async () => {
+  const bearish = { up: 40, down: 172, total: 212, score: -62, label: "BEARISH", time: Date.now() };
+  for (const filter of ["true", "false"]) {
+    const { desk, feed, sent } = setup({ PRODUCTS: "NIFTY", MOOD_FILTER: filter, INDEX_ENTRY_END: "22:00", INDEX_SQUARE_OFF: "22:30" }, niftyRows);
+    await desk.start(); desk.stop();
+    desk.moodTracker = { fresh: () => bearish, mood: bearish, refresh: async () => bearish };
+    feed.premiums.set("NFO|14", { ltp: 1.2, bid: 1.15, ask: 1.25 });
+    await desk.enter(desk.products.get("NIFTY"), { side: "BUY", price: 100.9, stop: 100.5, target: 101.7, risk: 0.4, time: feed.t, reason: "test" });
+    const plan = desk.signals.at(-1).plan;
+    if (filter === "true") { assert.equal(plan.verdict, "SKIP"); assert.match(plan.skip.join(" "), /Most stocks are falling right now \(172 of 212\)/); }
+    else { assert.notEqual(plan.verdict, "SKIP"); assert.match(sent.at(-1), /Market mood: 🔴 most stocks falling \(40 up, 172 down\)/); }
+    assert.equal(desk.snapshot().mood.label, "BEARISH");
+  }
+});
+
+test("demo feed provides a Market Mood", async () => {
+  const feed = new DemoFeed({ speed: 1 });
+  const config = readConfig({ PRODUCTS: "NIFTY", MARKETPILOT_DATA_DIR: mkdtempSync(path.join(tmpdir(), "mp-")) });
+  const desk = new Desk(config, feed, { journal: new Journal(config.dataDir), notifier: new Notifier({}, { log: () => {} }) });
+  await desk.start(); desk.stop();
+  const m = await desk.moodTracker.refresh({ force: true });
+  assert.equal(m.total, 40); assert.ok(["BULLISH", "BEARISH", "MIXED"].includes(m.label)); assert.equal(m.topUp.length, 8);
+});

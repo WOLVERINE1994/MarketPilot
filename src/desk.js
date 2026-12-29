@@ -7,6 +7,8 @@ import { planTrade } from "./risk.js";
 import { istDay, istClock } from "./time.js";
 import { summarizeDays, tradesOfDay, tradesCsv, dayReport } from "./history.js";
 import { entryMessage, exitMessage, trailMessage, optionName } from "./messages.js";
+import { MoodTracker, moodBlocks } from "./mood.js";
+import { shieldCheck, shieldStatus } from "./shield.js";
 
 const fmt = n => (n == null ? "—" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 }));
 const rupees = n => `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -30,6 +32,13 @@ export class Desk extends EventEmitter {
     this.closed = journal?.closedTrades() ?? [];
     this.signals = [];         // recent signals (newest last)
     this.status = { feed: "starting", lastTick: null, message: "" };
+    // Market Mood needs an index product and a feed that can list F&O stocks.
+    const hasIndex = config.products.some(k => PRODUCTS[k]?.kind === "INDEX");
+    const hasCommodity = config.products.some(k => PRODUCTS[k]?.kind === "COMMODITY");
+    this.moodTracker = config.marketMood && (hasIndex || hasCommodity) && feed.universe
+      ? new MoodTracker({ universe: () => feed.universe(), quotes: i => feed.quotes(i), oiBuildup: feed.oiBuildup ? t => feed.oiBuildup(t) : null, ...(feed.previousOi ? { previousOi: () => feed.previousOi() } : {}) },
+        { dataDir: config.dataDir, threshold: config.moodThreshold, now: () => this.now(), commodities: hasCommodity })
+      : null;
   }
 
   now() { return this.feed.now ? this.feed.now() : Date.now(); }
@@ -133,6 +142,7 @@ export class Desk extends EventEmitter {
     const now = this.now();
     this.dailyReport(now).catch(() => {});
     this.refreshFunds().catch(() => {});
+    this.moodTracker?.refresh().then(m => { if (m && m !== this.lastMood) { this.lastMood = m; this.emit("update"); } }).catch(e => { if (!this.moodWarned) { this.moodWarned = true; this.notice(`Market Mood couldn't load (${e.message}). Alerts still work.`); } });
     for (const p of this.products.values()) p.builder.flush(now);
     if (!this.lastHistoryRetry || now - this.lastHistoryRetry > 120000) { this.lastHistoryRetry = now; this.retryHistory(); }
     if (!this.lastOptionRefresh || now - this.lastOptionRefresh > 60000) {
@@ -209,16 +219,26 @@ export class Desk extends EventEmitter {
     if (p.product.kind === "INDEX") {
       const other = this.open.find(t => t.verdict !== "SKIP" && PRODUCTS[t.product]?.kind === "INDEX");
       if (other) extraSkip.push(`You already have a ${other.label.replace(/ 50$/, "")} trade open. Indices move together, so one index trade at a time is enough.`);
+      if (cfg.moodFilter) {
+        const block = moodBlocks(ev.side, this.moodTracker?.fresh());
+        if (block) extraSkip.push(block);
+      }
     }
-    const risk = { ...money, riskReward: p.settings.riskReward }; // your live money + per-instrument target (e.g. SENSEX_RISK_REWARD)
-    const futuresPlan = p.product.futures ? planTrade({ product: p.product, multiplier: p.multiplier, entry: ev, risk, day, extraSkip }) : null;
+    // Safety Shield: losing streak, weekly limit, profit protection, auto-pause, news times.
+    const shield = shieldCheck({ productKey: p.key, kind: p.product.kind, time: ev.time, history: this.closed, capital: money.capital, rules: cfg.shield });
+    extraSkip.push(...shield.skip);
+    const extraCareful = shield.careful;
+    const mood = p.product.kind === "INDEX" ? this.moodTracker?.fresh() ?? null : null;
+    const commodityFlow = p.product.kind === "COMMODITY" ? this.moodTracker?.commodity(p.product.key) ?? null : null;
+    const risk = { ...money, riskReward: p.settings.riskReward, ...(shield.maxLots ? { maxLots: Math.min(money.maxLots ?? 5, shield.maxLots) } : {}) }; // your live money + per-instrument target (e.g. SENSEX_RISK_REWARD)
+    const futuresPlan = p.product.futures ? planTrade({ product: p.product, multiplier: p.multiplier, entry: ev, risk, day, extraSkip, extraCareful }) : null;
     let optionPlan = null;
     if (p.product.options && p.chain.length) {
       const option = pickOption(p.chain, ev.price, ev.side, cfg.optionStrike);
       if (option) {
         this.feed.subscribe([instKey(option)]);
         const prem = await this.optionPremium(option);
-        optionPlan = planTrade({ product: p.product, multiplier: p.multiplier ?? option.lotSize, entry: ev, risk, moneyness: cfg.optionStrike, option, premium: prem?.buy ?? null, day, extraSkip });
+        optionPlan = planTrade({ product: p.product, multiplier: p.multiplier ?? option.lotSize, entry: ev, risk, moneyness: cfg.optionStrike, option, premium: prem?.buy ?? null, day, extraSkip, extraCareful });
       }
     }
     const primary = (p.trade === "OPTIONS" && optionPlan) || futuresPlan || optionPlan
@@ -239,7 +259,7 @@ export class Desk extends EventEmitter {
     this.open.push(trade);
     this.journal?.saveOpen(this.open);
     this.journal?.append({ record: "SIGNAL", ...signal });
-    await this.notifier?.send(entryMessage({ label: p.product.label, side: ev.side, plan: primary, unit: p.product.unit }));
+    await this.notifier?.send(entryMessage({ label: p.product.label, side: ev.side, plan: primary, unit: p.product.unit, mood, commodityFlow }));
   }
 
   async exit(p, ev) {
@@ -262,6 +282,15 @@ export class Desk extends EventEmitter {
     const day = this.dayStats();
     const text = exitMessage({ trade: t, closed, dayPnl: day.pnl });
     if (text) await this.notifier?.send(text);
+    // If this exit means "stop trading", say so once, clearly.
+    if (t.verdict !== "SKIP" && this.config.shield?.on) {
+      const stop = shieldCheck({ productKey: "*", kind: "*", time: ev.time + 1, history: this.closed, capital: this.risk().capital, rules: { ...this.config.shield, autoPause: false, newsDays: [], crudeReport: false } });
+      const key = `${istDay(ev.time)}|${stop.skip[0] ?? ""}`;
+      if (stop.skip.length && this.shieldNotified !== key) {
+        this.shieldNotified = key;
+        await this.notifier?.send(["🛑 STOP TRADING FOR NOW", "", ...stop.skip.map(x => `• ${x}`), "", "I'll keep watching on paper. New alerts will be marked SKIP."].join("\n"));
+      }
+    }
   }
 
   async trail(p, ev) {
@@ -308,6 +337,8 @@ export class Desk extends EventEmitter {
     const day = this.dayStats();
     const fresh = this.status.messageAt && Date.now() - this.status.messageAt < 120000;
     return { now, feed: { ...this.status, message: fresh ? this.status.message : "", ageSeconds: this.status.lastTick ? Math.round((now - this.status.lastTick) / 1000 / (this.feed.speed || 1)) : null },
+      shield: shieldStatus({ history: this.closed, capital: this.risk().capital, rules: this.config.shield, time: now, products: [...this.products.values()].map(p => ({ key: p.key, label: p.product.label, kind: p.product.kind })) }),
+      mood: this.moodTracker?.mood ? { ...this.moodTracker.mood, fresh: !!this.moodTracker.fresh(), filter: this.config.moodFilter } : null,
       funds: this.funds ? { available: this.funds.available, time: this.funds.time } : null,
       config: { risk: this.risk(), strategy: this.config.strategy, optionStrike: this.config.optionStrike, telegram: !!this.notifier?.telegram },
       day, products, signals: this.signals.slice(-20).reverse(), today: istDay(now),

@@ -1,3 +1,4 @@
+import { shieldRules } from "./shield.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
@@ -142,6 +143,7 @@ function buildConfig(env) {
     skipExpiryDay: !/^(0|false|no)$/i.test(env.SKIP_EXPIRY_DAY ?? ""),
     // Market Mood (all F&O stocks): shown on the dashboard; MOOD_FILTER=true also skips index
     // alerts that go against it (a CALL when most stocks fall, a PUT when most rise).
+    shield: shieldRules(env),
     marketMood: !/^(0|false|no)$/i.test(env.MARKET_MOOD ?? ""),
     moodFilter: /^(1|true|yes)$/i.test(env.MOOD_FILTER ?? ""),
     moodThreshold: num(env.MOOD_THRESHOLD, 20),

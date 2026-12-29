@@ -8,6 +8,7 @@ import { backtest, applyDailyRules, stats as summarize, optimize, defaultGrid } 
 import { istDay, istClock } from "./time.js";
 import { aggregate } from "./candles.js";
 import { breadthHistory, applyMoodFilter } from "./mood.js";
+import { applyShield } from "./shield.js";
 
 // Usage:
 //   npm run backtest -- --product CRUDEOILM --days 60
@@ -174,6 +175,18 @@ const block = (title, st) => {
 console.log(`\n=== Backtest: ${product.label} · ${mode} · lot ${lotSize} · ${strategy.timeframe}m candles · stop ${strategy.atrStop}×ATR · target ${strategy.riskReward}R · ${istDay(candles[0].time)} → ${istDay(candles.at(-1).time)} ===`);
 block("Every signal", stats);
 block(`Following your daily rules (stop after -₹${config.risk.dailyLossLimit} or ${config.risk.maxTradesPerDay} trades a day; ${skipped.length} signals skipped)`, ruled);
+{
+  const sh = applyShield(taken, { capital: config.risk.capital, rules: { ...config.shield, on: true }, productKey: product.key, kind: product.kind });
+  const shielded = summarize(sh.taken, aggregate(candles, strategy.timeframe));
+  block(`With Safety Shield (stop after ${config.shield.lossesInRow} losses in a row, ${config.shield.weeklyLossPct}% weekly limit, profit protection, auto-pause, news times; ${sh.skipped.length} more signals skipped)`, shielded);
+  const keep = ruled.net > 0 ? Math.round((shielded.net / ruled.net) * 100) : null;
+  console.log(`\nSafety Shield: worst dip ${money(ruled.maxDrawdown)} → ${money(shielded.maxDrawdown)}, worst day ${money(ruled.worstDay)} → ${money(shielded.worstDay)}, net ${money(ruled.net)} → ${money(shielded.net)}${keep !== null ? ` (keeps ${keep}% of the profit)` : ""}.`);
+  if (!sh.skipped.length) console.log("The shield didn't need to step in on this data. Keep it on: it is there for the bad weeks.");
+  else if (shielded.net >= ruled.net && shielded.maxDrawdown <= ruled.maxDrawdown) console.log("✅ The shield made more money AND smaller dips here. Keep SAFETY_SHIELD on.");
+  else if (shielded.maxDrawdown < ruled.maxDrawdown && (keep ?? 0) >= 70) console.log("✅ The shield cut the dips and kept most of the profit. Keep SAFETY_SHIELD on.");
+  else if (shielded.net < ruled.net * 0.7 && ruled.net > 0) console.log("⚠️ The shield cost a lot of profit here. Send me this screen and I'll tune it for this instrument.");
+  else console.log("The shield made little difference here. Keep it on: it is there for the bad weeks.");
+}
 if (mode === "OPTIONS") console.log("Note: option results are estimated from futures moves × delta 0.5 and ignore time decay — expect real results to be somewhat worse.");
 if (argv.includes("--compare")) {
   // Same data, same daily rules: switch each improvement on, one at a time and all together.

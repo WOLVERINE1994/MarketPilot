@@ -149,7 +149,7 @@ export class SmartApiClient {
         const bid = row.depth?.buy?.find(l => l.price > 0)?.price ?? null;
         const ask = row.depth?.sell?.find(l => l.price > 0)?.price ?? null;
         const exch = row.exchange, token = String(row.symbolToken);
-        out.set(`${exch}|${token}`, { key: `${exch}|${token}`, exch, token, ltp: Number(row.ltp), bid, ask, volume: Number(row.tradeVolume ?? 0), oi: Number(row.opnInterest ?? 0), prevClose: Number(row.close) || null, time: parseFeedTime(row.exchFeedTime) ?? Date.now() });
+        out.set(`${exch}|${token}`, { key: `${exch}|${token}`, exch, token, ltp: Number(row.ltp), bid, ask, volume: Number(row.tradeVolume ?? 0), oi: Number(row.opnInterest ?? 0), prevClose: Number(row.close) || null, open: Number(row.open) || null, high: Number(row.high) || null, low: Number(row.low) || null, time: parseFeedTime(row.exchFeedTime) ?? Date.now() });
       }
     }
     return out;

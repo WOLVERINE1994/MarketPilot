@@ -21,6 +21,7 @@
   .pill.ok { background:var(--green-soft); color:#56d364; } .pill.bad { background:var(--red-soft); color:#ff7b72; } .pill.warn { background:var(--amber-soft); color:#e3b341; }
   .dot { width:7px; height:7px; border-radius:50%; background:currentColor; }
   main { max-width:1100px; margin:0 auto; padding:14px 12px 40px; display:grid; gap:14px; }
+  [hidden] { display:none !important; }
   .summary { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
   .kpi { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
   .kpi span { display:block; font-size:12px; color:var(--muted); } .kpi b { font-size:19px; }
@@ -61,6 +62,35 @@
   .rc { display:grid; gap:6px; margin-top:10px; }
   .rc div { display:flex; justify-content:space-between; gap:8px; font-size:13px; padding:6px 10px; border-radius:8px; background:#21262d; }
   .rc .st { font-weight:700; } .rc .WORKING { color:#56d364; } .rc .PAUSED { color:#ff7b72; } .rc .LEARNING { color:var(--muted); }
+  .views { position:sticky; top:57px; z-index:4; display:flex; gap:6px; padding:8px 16px; background:rgba(13,17,23,.94); backdrop-filter:blur(6px); border-bottom:1px solid var(--line); }
+  .views button, .boardtabs button { flex:1; padding:9px 0; border-radius:10px; border:1px solid var(--line); background:var(--panel); color:var(--muted); font-weight:700; font-size:14px; cursor:pointer; }
+  .views button.on { background:#1f6feb; border-color:#1f6feb; color:#fff; }
+  .boardtabs { display:flex; gap:6px; } .boardtabs button.on { color:#fff; } #b-bull.on { background:#196c2e; border-color:#2ea043; } #b-bear.on { background:#8e1c1c; border-color:#e5534b; }
+  .linkbtn { margin-top:8px; background:none; border:0; color:var(--blue); font-size:13px; cursor:pointer; padding:4px 0; }
+  .muted-s { color:var(--muted); font-size:12px; font-weight:400; }
+  .scan-head .live { display:flex; align-items:center; justify-content:space-between; }
+  .scan-head .live b { font-size:17px; }
+  .counts { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+  .counts div { border-radius:12px; padding:10px; text-align:center; background:#21262d; } .counts b { display:block; font-size:24px; }
+  .counts .g { background:#12301c; color:#56d364; } .counts .r { background:#3a1517; color:#ff7b72; }
+  .search { width:100%; box-sizing:border-box; margin:10px 0 4px; padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:#0d1117; color:var(--text); font-size:15px; }
+  .brow { display:grid; grid-template-columns:30px 1fr auto; gap:1px 10px; align-items:center; padding:8px 2px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .brow .rk { font-size:15px; font-weight:800; color:var(--muted); grid-row:span 2; }
+  .brow .nm { font-weight:700; font-size:15px; } .brow .pc { font-weight:800; font-size:16px; text-align:right; }
+  .brow .meta { font-size:11.5px; color:var(--muted); } .brow .sc { font-size:11.5px; color:var(--muted); text-align:right; }
+  .brow .bar { grid-column:2 / -1; height:5px; border-radius:3px; background:#30363d; overflow:hidden; } .brow .bar i { display:block; height:100%; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:99px; font-size:11px; font-weight:700; margin-left:6px; vertical-align:1px; }
+  .tag.g { background:#12301c; color:#56d364; } .tag.r { background:#3a1517; color:#ff7b72; } .tag.n { background:#21262d; color:var(--muted); }
+  .srow { display:grid; grid-template-columns:118px 1fr 56px; gap:8px; align-items:center; font-size:12.5px; padding:4px 0; }
+  .srow .sb { position:relative; height:14px; background:#21262d; border-radius:4px; } .srow .sb i { position:absolute; top:0; height:100%; border-radius:4px; }
+  .srow .sb:after { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:#484f58; }
+  .srow .sn { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .srow .sp2 { text-align:right; font-weight:700; }
+  .lead { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px; font-size:12.5px; }
+  #xray svg { width:100%; height:auto; display:block; } #xray circle { cursor:pointer; }
+  .sheet { position:fixed; inset:0; z-index:20; } .sheet-bg { position:absolute; inset:0; background:rgba(0,0,0,.55); }
+  .sheet-card { position:absolute; left:0; right:0; bottom:0; max-width:560px; margin:0 auto; background:var(--panel); border-radius:18px 18px 0 0; border:1px solid var(--line); padding:16px 18px 26px; max-height:85vh; overflow:auto; }
+  .sheet-card h2 { margin:0; font-size:22px; } .lv { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
+  .lv div { background:#21262d; border-radius:10px; padding:8px 10px; font-size:12px; color:var(--muted); } .lv b { display:block; font-size:16px; color:var(--text); }
   .flow { padding:0; overflow:hidden; }
   .flow .hero { padding:14px 16px 12px; background:#21262d; }
   .flow .hero.buy { background:linear-gradient(135deg,#0f3d22,#12261a); } .flow .hero.sell { background:linear-gradient(135deg,#4a1416,#2a1214); }
@@ -108,7 +138,20 @@
   <button id="install" hidden>⬇ Install app</button>
   <button id="alerts" title="Sound and pop-up alerts on this device">🔔 Alerts</button>
 </header>
-<main>
+<nav class="views"><button id="v-home" class="on">🏠 My Trades</button><button id="v-stocks">🔥 Stock Scanner</button></nav>
+<main id="view-stocks" hidden>
+  <section class="panel scan-head" id="scanhead"><div class="empty">Loading stocks…</div></section>
+  <section class="panel">
+    <div class="boardtabs"><button id="b-bull" class="on">🟢 Bullish</button><button id="b-bear">🔴 Bearish</button></div>
+    <input id="q" class="search" placeholder="Search a stock…" autocomplete="off">
+    <div id="board"></div>
+    <div class="muted-s" style="margin-top:8px">Strongest first. Choppy stocks (small or unclear moves) are left out.</div>
+  </section>
+  <section class="panel"><h3>Market X-Ray <small class="muted-s">every F&amp;O stock · tap a dot</small></h3><div id="xray"></div></section>
+  <section class="panel"><h3>Sector flow <small class="muted-s">where money is moving</small></h3><div id="sectors"></div></section>
+</main>
+<div id="sheet" class="sheet" hidden><div class="sheet-bg"></div><div class="sheet-card" id="sheetcard"></div></div>
+<main id="view-home">
   <div id="banner"></div>
   <section class="panel shieldp" id="shieldpanel" hidden></section>
   <section class="panel flow" id="moodpanel" hidden></section>
@@ -228,6 +271,86 @@ function render(s) {
     if ("Notification" in window && Notification.permission === "granted") new Notification(`${x.label}: ${x.plan.action}${x.plan.strike ? " " + x.plan.strike : ""}`, { body: `${x.futures.symbol} ${num(x.futures.price, 0)} · SL ${num(x.futures.stop, 0)} · Target ${num(x.futures.target, 0)}` });
   }
   seen = latest;
+}
+
+// ---- Views: My Trades / Stock Scanner ----
+let view = "home", boardSide = null, scan = null, scanTimer = null, showAllSectors = false;
+function setView(v) {
+  view = v;
+  $("view-home").hidden = v !== "home"; $("view-stocks").hidden = v !== "stocks";
+  $("v-home").className = v === "home" ? "on" : ""; $("v-stocks").className = v === "stocks" ? "on" : "";
+  clearInterval(scanTimer);
+  if (v === "stocks") { loadScan(); scanTimer = setInterval(loadScan, 30000); }
+  try { localStorage.setItem("mp-view", v); } catch {}
+  window.scrollTo(0, 0);
+}
+async function loadScan() {
+  try { const r = await fetch("/api/scanner"); if (r.ok) { scan = await r.json(); renderScan(); } } catch {}
+}
+const pctTxt = p => `${p > 0 ? "+" : ""}${num(p)}%`;
+const BU_TAG = { "Long build-up": ["g", "Big buying"], "Short covering": ["g", "Sellers running"], "Short build-up": ["r", "Big selling"], "Long unwinding": ["r", "Buyers running"] };
+function renderScan() {
+  if (!scan) { $("scanhead").innerHTML = '<div class="empty">Stocks show during market hours (9:15 am – 3:30 pm), refreshed every 3 minutes.</div>'; $("xray").innerHTML = $("sectors").innerHTML = $("board").innerHTML = ""; return; }
+  const live = Date.now() - scan.time < 10 * 60000;
+  $("scanhead").innerHTML = `<div class="live"><b>${scan.total} F&amp;O stocks</b><span class="pill ${live ? "ok" : ""}">${live ? '<span class="dot"></span>Live' : "Closed"} · ${ist(scan.time)}</span></div>
+    <div class="counts"><div class="g"><b>${scan.bullish}</b>Bullish</div><div class="r"><b>${scan.bearish}</b>Bearish</div><div><b>${scan.choppy}</b>Choppy</div></div>`;
+  renderXray(); renderSectors(); renderBoard();
+}
+function renderXray() {
+  const W = 360, H = 260, P = 26, hasOi = scan.all.some(s => s.oiPct != null);
+  const xMax = Math.max(2, Math.min(6, Math.ceil(Math.max(...scan.all.map(s => Math.abs(s.pct))))));
+  const yMax = hasOi ? Math.max(4, Math.min(20, Math.ceil(Math.max(...scan.all.map(s => Math.abs(s.oiPct ?? 0)))))) : 1;
+  const X = p => P + ((Math.max(-xMax, Math.min(xMax, p)) + xMax) / (2 * xMax)) * (W - 2 * P);
+  const Y = (s, i) => hasOi ? H - P - ((Math.max(-yMax, Math.min(yMax, s.oiPct ?? 0)) + yMax) / (2 * yMax)) * (H - 2 * P) : P + ((i * 37) % (H - 2 * P));
+  const col = s => s.side === "BULLISH" ? "#2ea043" : s.side === "BEARISH" ? "#e5534b" : "#6e7681";
+  const q = (x, y, t, c, a) => `<text x="${x}" y="${y}" fill="${c}" font-size="10.5" font-weight="700" text-anchor="${a}">${t}</text>`;
+  $("xray").innerHTML = `<svg viewBox="0 0 ${W} ${H}">
+    ${hasOi ? `<rect x="${W / 2}" y="${P}" width="${W / 2 - P}" height="${H / 2 - P}" fill="#2ea043" opacity=".07"/><rect x="${P}" y="${P}" width="${W / 2 - P}" height="${H / 2 - P}" fill="#e5534b" opacity=".07"/>
+    ${q(W - P - 2, P + 12, "BIG BUYING ↗", "#56d364", "end")}${q(P + 2, P + 12, "↖ BIG SELLING", "#ff7b72", "start")}
+    ${q(W - P - 2, H - P - 4, "sellers running", "#3fb950aa", "end")}${q(P + 2, H - P - 4, "buyers running", "#f8514999", "start")}` : q(W / 2, P - 8, "Big players' positions show from tomorrow", "#8b949e", "middle")}
+    <line x1="${W / 2}" y1="${P}" x2="${W / 2}" y2="${H - P}" stroke="#484f58"/>${hasOi ? `<line x1="${P}" y1="${H / 2}" x2="${W - P}" y2="${H / 2}" stroke="#484f58"/>` : ""}
+    ${scan.all.map((s, i) => `<circle data-n="${esc(s.name)}" cx="${X(s.pct).toFixed(1)}" cy="${Y(s, i).toFixed(1)}" r="${s.side === "CHOPPY" ? 3.2 : 4.6}" fill="${col(s)}" fill-opacity="${s.side === "CHOPPY" ? .5 : .85}"/>`).join("")}
+    ${q(P, H - 6, `−${xMax}%`, "#8b949e", "start")}${q(W / 2, H - 6, "price today", "#8b949e", "middle")}${q(W - P, H - 6, `+${xMax}%`, "#8b949e", "end")}
+    ${hasOi ? `<text x="9" y="${H / 2}" fill="#8b949e" font-size="10" transform="rotate(-90 9 ${H / 2})" text-anchor="middle">positions ↑</text>` : ""}
+  </svg>`;
+  $("xray").querySelectorAll("circle").forEach(c => c.onclick = () => openStock(c.dataset.n));
+}
+function renderSectors() {
+  const sec = scan.sectors, max = Math.max(0.5, ...sec.map(g => Math.abs(g.pct)));
+  const lead = sec.slice(0, 3).filter(g => g.pct > 0), lag = sec.slice(-3).reverse().filter(g => g.pct < 0);
+  $("sectors").innerHTML = `<div class="lead">${lead.length ? `<span>🚀 Leading: <b class="up">${lead.map(g => esc(g.sector)).join(", ")}</b></span>` : ""}${lag.length ? `<span>🐢 Lagging: <b class="down">${lag.map(g => esc(g.sector)).join(", ")}</b></span>` : ""}</div>` +
+    sec.map((g, i) => ({ g, i })).filter(({ i }) => showAllSectors || sec.length <= 8 || i < 4 || i >= sec.length - 4).map(({ g }) => { const w = (Math.abs(g.pct) / max) * 50; return `<div class="srow"><span class="sn">${esc(g.sector)}</span>
+      <div class="sb"><i style="${g.pct >= 0 ? `left:50%;width:${w}%;background:#2ea043` : `left:${50 - w}%;width:${w}%;background:#e5534b`}"></i></div>
+      <span class="sp2 ${g.pct >= 0 ? "up" : "down"}">${pctTxt(g.pct)}</span></div>`; }).join("") +
+    (sec.length > 8 ? `<button class="linkbtn" onclick="showAllSectors=!showAllSectors;renderSectors()">${showAllSectors ? "Show less" : `Show all ${sec.length} sectors`}</button>` : "");
+}
+function renderBoard() {
+  const q = $("q").value.trim().toUpperCase();
+  if (!boardSide) { boardSide = scan.bearish > scan.bullish ? "BEARISH" : "BULLISH"; $("b-bull").className = boardSide === "BULLISH" ? "on" : ""; $("b-bear").className = boardSide === "BEARISH" ? "on" : ""; }
+  const list = q ? scan.all.filter(s => s.name.includes(q)).sort((a, b) => b.score - a.score) : boardSide === "BULLISH" ? scan.bull : scan.bear;
+  $("b-bull").textContent = `🟢 Bullish (${scan.bullish})`; $("b-bear").textContent = `🔴 Bearish (${scan.bearish})`;
+  $("board").innerHTML = list.map((s, i) => { const tag = BU_TAG[s.buildup], c = s.side === "BULLISH" ? "#2ea043" : s.side === "BEARISH" ? "#e5534b" : "#6e7681";
+    return `<div class="brow" data-n="${esc(s.name)}"><span class="rk">${String(s.rank ?? i + 1).padStart(2, "0")}</span>
+      <span class="nm">${esc(s.name)}${tag ? `<span class="tag ${tag[0]}">${tag[1]}</span>` : ""}</span><span class="pc ${s.pct >= 0 ? "up" : "down"}">${pctTxt(s.pct)}</span>
+      <span class="meta">${esc(s.sector)} · ₹${num(s.ltp)}</span><span class="sc">strength ${s.score}</span>
+      <div class="bar"><i style="width:${s.score}%;background:${c}"></i></div></div>`; }).join("") || '<div class="empty">Nothing here right now.</div>';
+  $("board").querySelectorAll(".brow").forEach(r => r.onclick = () => openStock(r.dataset.n));
+}
+function openStock(name) {
+  const s = scan?.all.find(x => x.name === name); if (!s) return;
+  const rankIn = s.side === "BULLISH" ? scan.bull : s.side === "BEARISH" ? scan.bear : [];
+  const rank = rankIn.findIndex(x => x.name === name) + 1;
+  const tag = s.side === "CHOPPY" ? '<span class="tag n">Choppy</span>' : `<span class="tag ${s.side === "BULLISH" ? "g" : "r"}">${rank ? "#" + rank + " " : ""}${s.side === "BULLISH" ? "Bullish" : "Bearish"}</span>`;
+  const big = s.buildup ? `${BU_PLAIN[s.buildup].replace("big players ", "")} (positions ${s.oiPct >= 0 ? "+" : ""}${num(s.oiPct, 1)}%${s.valueCr >= 1 ? ", " + cr(s.valueCr) : ""})` : "Shows from the app's second day";
+  $("sheetcard").innerHTML = `<div style="display:flex;justify-content:space-between;align-items:start"><div><h2>${esc(s.name)} ${tag}</h2><div class="muted-s">${esc(s.sector)}</div></div>
+    <div style="text-align:right"><b style="font-size:22px">₹${num(s.ltp)}</b><div class="${s.pct >= 0 ? "up" : "down"}" style="font-weight:800">${pctTxt(s.pct)}</div></div></div>
+    <div class="lv"><div>Resistance (today's high)<b>${s.high ? "₹" + num(s.high) : "—"}</b></div><div>Support (today's low)<b>${s.low ? "₹" + num(s.low) : "—"}</b></div>
+      <div>Opened at<b>${s.open ? "₹" + num(s.open) : "—"}</b></div><div>Yesterday's close<b>₹${num(s.prevClose)}</b></div></div>
+    <div style="margin-top:12px;font-size:14px"><b>Big players:</b> ${esc(big)}</div>
+    <div style="margin-top:6px;font-size:14px"><b>Strength:</b> ${s.score}/100 <span class="muted-s">(price move + big players + where it is in today's range)</span></div>
+    <div class="muted-s" style="margin-top:12px">Buy/sell alerts are for Nifty, Sensex and commodities. Use this to see where the money is going.</div>
+    <button style="margin-top:14px;width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:#21262d;color:var(--text);font-weight:700" onclick="$('sheet').hidden=true">Close</button>`;
+  $("sheet").hidden = false;
 }
 
 // ---- Safety Shield ----
@@ -354,6 +477,12 @@ $("tab-today").onclick = () => { resultsTab = "today"; if (lastState) renderResu
 $("tab-history").onclick = () => { resultsTab = "history"; if (lastState) renderResults(lastState); };
 
 function connect() {
+  $("v-home").onclick = () => setView("home"); $("v-stocks").onclick = () => setView("stocks");
+  $("b-bull").onclick = () => { boardSide = "BULLISH"; $("b-bull").className = "on"; $("b-bear").className = ""; scan && renderBoard(); };
+  $("b-bear").onclick = () => { boardSide = "BEARISH"; $("b-bear").className = "on"; $("b-bull").className = ""; scan && renderBoard(); };
+  $("q").oninput = () => scan && renderBoard();
+  document.querySelector(".sheet-bg").onclick = () => { $("sheet").hidden = true; };
+  try { if (localStorage.getItem("mp-view") === "stocks") setView("stocks"); } catch {}
   const es = new EventSource("/api/events");
   es.onmessage = e => { try { render(JSON.parse(e.data)); } catch (err) { console.error(err); } };
   es.onerror = async () => {

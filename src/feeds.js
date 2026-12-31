@@ -23,6 +23,7 @@ export class AngelFeed {
   contracts(productKeys) { return this.client.instruments(productKeys); }
   history(inst, from, to) { return this.client.candles(inst, from, to); }
   candles(inst, from, to, interval) { return this.client.candles(inst, from, to, interval); }
+  get wantsNse() { return true; } // F&O ban list and results calendar from NSE's website
   quotes(instruments) { return this.client.quotes(instruments); }
   funds() { return this.client.funds(); }
   universe() { return this.client.fnoUniverse(); }
@@ -147,6 +148,12 @@ export class DemoFeed {
       }
     }
     return [...this.indexFuts.map(({ name, index, commodity, fut }) => ({ name, ...(index ? { index } : { commodity }), fut })), ...this.stocks.map(({ name, eq, fut }) => ({ name, eq, fut }))];
+  }
+  /** Demo NSE info: one stock in the F&O ban, two with results soon. */
+  async nseInfo() {
+    const names = (this.stocks ?? []).map(s => s.name), day = istDay(this.now());
+    const plus = n => { const d = new Date(`${day}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+    return { day, ban: names.slice(5, 6), events: Object.fromEntries([[names[7], [{ day, purpose: "Results" }]], [names[12], [{ day: plus(3), purpose: "Results" }]]].filter(([k]) => k)) };
   }
   /** Demo 15-minute candles for a stock: a random walk with a few sharp moves, ending at today's price. */
   async candles(inst, from, to) {

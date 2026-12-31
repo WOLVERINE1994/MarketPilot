@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { sectorOf } from "./sectors.js";
 import { findOrderBlocks } from "./orderblocks.js";
+import { daysAway } from "./nse.js";
 import { istDay, istMinutes, hhmmToMinutes } from "./time.js";
 
 /**
@@ -85,9 +86,15 @@ export function scoreStock(s) {
 }
 
 /** The Stocks screen: ranked bullish / bearish boards, every stock for the X-ray, and sector flow. */
-export function scanStocks(stocks, time) {
-  const all = stocks.map(s => ({ ...s, sector: sectorOf(s.name), ...scoreStock(s) }));
+export function scanStocks(stocks, time, nse = null) {
+  const today = istDay(time), ban = new Set(nse?.ban ?? []);
+  const all = stocks.map(s => {
+    const ev = nse?.events?.[s.name]?.[0];
+    return { ...s, sector: sectorOf(s.name), ...scoreStock(s), ban: ban.has(s.name), event: ev ? { ...ev, inDays: daysAway(today, ev.day) } : null };
+  });
   const board = side => all.filter(s => s.side === side).sort((a, b) => b.score - a.score).slice(0, 20).map((s, i) => ({ ...s, rank: i + 1 }));
+  // Focus picks skip stocks in the F&O ban and stocks with results/board meetings today or tomorrow.
+  const safe = s => !s.ban && !(s.event && s.event.inDays <= 1);
   const bySector = new Map();
   for (const s of all) {
     const g = bySector.get(s.sector) ?? { sector: s.sector, n: 0, up: 0, down: 0, sum: 0, flowCr: 0 };
@@ -99,7 +106,9 @@ export function scanStocks(stocks, time) {
     .map(g => ({ sector: g.sector, stocks: g.n, up: g.up, down: g.down, pct: Math.round((g.sum / g.n) * 100) / 100, flowCr: Math.round(g.flowCr) }))
     .sort((a, b) => b.pct - a.pct);
   return { time, total: all.length, bullish: all.filter(s => s.side === "BULLISH").length, bearish: all.filter(s => s.side === "BEARISH").length,
-    choppy: all.filter(s => s.side === "CHOPPY").length, bull: board("BULLISH"), bear: board("BEARISH"), sectors, all };
+    choppy: all.filter(s => s.side === "CHOPPY").length, bull: board("BULLISH"), bear: board("BEARISH"), sectors, all,
+    focusBull: board("BULLISH").filter(safe).slice(0, 3), focusBear: board("BEARISH").filter(safe).slice(0, 3),
+    nse: nse ? { ban: nse.ban?.length ?? null, events: nse.events ? true : false } : null };
 }
 
 /** Does the market mood allow this index trade? Returns a plain reason when it doesn't. */
@@ -116,8 +125,8 @@ export function moodBlocks(side, mood) {
  * optional oiBuildup(datatype) -> [{ symbol, token, pct, oiChange }].
  */
 export class MoodTracker {
-  constructor(source, { dataDir, threshold = 20, everyMs = 60000, now = () => Date.now(), commodities = false } = {}) {
-    Object.assign(this, { source, dataDir, threshold, everyMs, now, commodities });
+  constructor(source, { dataDir, threshold = 20, everyMs = 60000, now = () => Date.now(), commodities = false, nse = null } = {}) {
+    Object.assign(this, { source, dataDir, threshold, everyMs, now, commodities, nse });
     this.mood = null; this.loading = false; this.buildupApi = true;
   }
 
@@ -192,8 +201,9 @@ export class MoodTracker {
         flow, indices, commodities, focusBuy: byMoney("Long build-up"), focusSell: byMoney("Short build-up") };
       this.mood.verdict = verdict(this.mood, this.threshold);
       this.recordFlow(day, t, stocks);
-      this.scan = { ...scanStocks(stocks, t), flow: this.flowView() };
-      const focus = [...this.scan.bull.slice(0, 3), ...this.scan.bear.slice(0, 3)].map(s => s.name);
+      let nse = null; try { nse = await this.nse?.get(); } catch { /* NSE info is optional */ }
+      this.scan = { ...scanStocks(stocks, t, nse), flow: this.flowView() };
+      const focus = [...this.scan.focusBull, ...this.scan.focusBear].map(s => s.name);
       this.warmOrderBlocks(focus);
       return this.mood;
     } finally { this.loading = false; }

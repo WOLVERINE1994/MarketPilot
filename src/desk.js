@@ -9,6 +9,7 @@ import { summarizeDays, tradesOfDay, tradesCsv, dayReport } from "./history.js";
 import { entryMessage, exitMessage, trailMessage, optionName } from "./messages.js";
 import { MoodTracker, moodBlocks } from "./mood.js";
 import { shieldCheck, shieldStatus } from "./shield.js";
+import { NseInfo } from "./nse.js";
 
 const fmt = n => (n == null ? "—" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 }));
 const rupees = n => `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -37,7 +38,8 @@ export class Desk extends EventEmitter {
     const hasCommodity = config.products.some(k => PRODUCTS[k]?.kind === "COMMODITY");
     this.moodTracker = config.marketMood && (hasIndex || hasCommodity) && feed.universe
       ? new MoodTracker({ universe: () => feed.universe(), quotes: i => feed.quotes(i), oiBuildup: feed.oiBuildup ? t => feed.oiBuildup(t) : null, ...(feed.previousOi ? { previousOi: () => feed.previousOi() } : {}), ...(feed.candles ? { candles: (i, f, t, iv) => feed.candles(i, f, t, iv) } : {}) },
-        { dataDir: config.dataDir, threshold: config.moodThreshold, now: () => this.now(), commodities: hasCommodity })
+        { dataDir: config.dataDir, threshold: config.moodThreshold, now: () => this.now(), commodities: hasCommodity,
+        nse: feed.nseInfo ? { get: () => feed.nseInfo() } : feed.wantsNse ? new NseInfo({ dataDir: config.dataDir, now: () => this.now() }) : null })
       : null;
   }
 

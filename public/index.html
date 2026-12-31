@@ -99,6 +99,9 @@
   .lv div { background:#21262d; border-radius:10px; padding:8px 10px; font-size:12px; color:var(--muted); } .lv b { display:block; font-size:16px; color:var(--text); } .lv span { display:block; font-size:11px; }
   .obz { margin-top:8px; padding:8px 10px; border-radius:10px; font-size:13px; } .obz span { display:block; font-size:11.5px; color:var(--muted); margin-top:2px; }
   .obz.g { background:#12301c; } .obz.r { background:#3a1517; }
+  .warnbox { margin-top:10px; padding:10px; border-radius:10px; background:#3a1517; border:1px solid #e5534b; font-size:13.5px; font-weight:600; }
+  .why2 { margin-top:10px; font-size:13.5px; } .why2 ul { margin:4px 0 8px; padding-left:18px; } .why2 li { margin:2px 0; }
+  .claudebtn { display:block; margin-top:6px; padding:10px; border-radius:10px; background:#c96442; color:#fff; text-align:center; font-weight:700; text-decoration:none; font-size:14px; }
   .obtip { margin-top:10px; padding:10px; border-radius:10px; background:#1f2a3a; font-size:13.5px; font-weight:600; }
   .zchip { display:inline-block; margin-top:4px; padding:1px 7px; border-radius:99px; font-size:10.5px; font-weight:700; }
   .zchip.g { background:#196c2e; color:#fff; } .zchip.r { background:#8e1c1c; color:#fff; } .zchip.n { background:#30363d; color:var(--muted); }
@@ -306,6 +309,7 @@ function renderScan() {
   if (!scan) { $("scanhead").innerHTML = '<div class="empty">Stocks show during market hours (9:15 am – 3:30 pm), refreshed every minute.</div>'; $("xray").innerHTML = $("sectors").innerHTML = $("board").innerHTML = ""; return; }
   const live = Date.now() - scan.time < 10 * 60000;
   $("scanhead").innerHTML = `<div class="live"><b>${scan.total} F&amp;O stocks</b><span class="pill ${live ? "ok" : ""}">${live ? '<span class="dot"></span>Live' : "Closed"} · ${ist(scan.time)}</span></div>
+    ${scan.nse?.ban ? `<div class="muted-s" style="margin-top:6px">🚫 ${scan.nse.ban} stock${scan.nse.ban > 1 ? "s" : ""} in F&amp;O ban today (marked, left out of Focus)</div>` : ""}
     <div class="counts"><div class="g"><b>${scan.bullish}</b>Bullish</div><div class="r"><b>${scan.bearish}</b>Bearish</div><div><b>${scan.choppy}</b>Choppy</div></div>`;
   renderFlow(); renderFocus(); renderXray(); renderSectors(); renderBoard();
 }
@@ -344,6 +348,27 @@ function renderFlow() {
     <text x="${L}" y="${H - 6}" fill="#8b949e" font-size="9.5">${tick(0)}</text><text x="${W - R}" y="${H - 6}" fill="#8b949e" font-size="9.5" text-anchor="end">${tick(n)}</text>
   </svg>`;
 }
+const evWhen = e => e.inDays <= 0 ? "today" : e.inDays === 1 ? "tomorrow" : `in ${e.inDays} days`;
+const riskTags = s => (s.ban ? '<span class="tag r">🚫 F&amp;O ban</span>' : "") + (s.event && s.event.inDays <= 3 ? `<span class="tag n">📅 ${esc(s.event.purpose)} ${evWhen(s.event)}</span>` : "");
+function whyList(s) {
+  const bull = s.side === "BULLISH", bear = s.side === "BEARISH", fr = [], against = [];
+  if (!bull && !bear) return { fr: ["Small or mixed move today: no clear direction."], against: [] };
+  const dir = bull ? "up" : "down";
+  fr.push(`Price is ${dir} ${num(Math.abs(s.pct))}% from yesterday.`);
+  const big = { "Long build-up": [true, "Big players are opening new BUY positions."], "Short covering": [true, "Sellers are running away (closing their positions)."], "Short build-up": [false, "Big players are opening new SELL positions."], "Long unwinding": [false, "Buyers are running away (closing their positions)."] }[s.buildup];
+  if (big) (big[0] === bull ? fr : against).push(big[1]);
+  if (s.vwap) (s.ltp >= s.vwap) === bull ? fr.push(`Price is ${bull ? "above" : "below"} VWAP (₹${num(s.vwap)}), so big players are on this side today.`) : against.push(`Price is ${bull ? "below" : "above"} VWAP (₹${num(s.vwap)}): not confirmed yet.`);
+  if (s.high > s.low) { const pos = (s.ltp - s.low) / (s.high - s.low); if (bull ? pos > 0.7 : pos < 0.3) fr.push(`Trading near today's ${bull ? "high" : "low"}.`); else if (bull ? pos < 0.4 : pos > 0.6) against.push(`Has come back from today's ${bull ? "high" : "low"}.`); }
+  const sec = scan?.sectors?.find(g => g.sector === s.sector);
+  if (sec && s.sector !== "Others") (sec.pct >= 0) === bull ? fr.push(`Its sector (${s.sector}) is ${sec.pct >= 0 ? "rising" : "falling"} too (${pctTxt(sec.pct)}).`) : against.push(`Its sector (${s.sector}) is moving the other way (${pctTxt(sec.pct)}).`);
+  if (s.ban) against.push("In the F&O ban today: no new futures/options positions allowed.");
+  if (s.event && s.event.inDays <= 3) against.push(`${s.event.purpose} ${evWhen(s.event)}: prices can jump wildly around it.`);
+  return { fr, against };
+}
+function claudeLink(s) {
+  const q = `I trade intraday in India. Quick check on ${s.name} (NSE) for today: any big news, results, corporate actions or events in the last 2 days or coming this week that could move the price sharply? It is ${s.pct >= 0 ? "up" : "down"} ${num(Math.abs(s.pct))}% today. Answer in simple words, short.`;
+  return `https://claude.ai/new?q=${encodeURIComponent(q)}`;
+}
 function zoneChip(s, g) {
   const z = g === "g" ? s.ob?.bullish : s.ob?.bearish;
   if (!s.ob) return "";
@@ -354,8 +379,8 @@ function renderFocus() {
   const card = (s, g) => { const tag = BU_TAG[s.buildup]; const vw = s.vwap ? (s.ltp >= s.vwap ? "above VWAP" : "below VWAP") : "";
     return `<div class="fc ${g}" data-n="${esc(s.name)}"><div class="t"><span>${esc(s.name)}</span><span class="${s.pct >= 0 ? "up" : "down"}">${pctTxt(s.pct)}</span></div>
       <div class="m">${tag ? tag[1] + " · " : ""}${vw ? vw + " · " : ""}strength ${s.score}</div>${zoneChip(s, g)}${spark(scan.flow?.paths[s.name], g === "g" ? "#56d364" : "#ff7b72")}</div>`; };
-  $("focus3").innerHTML = `<div class="f3"><div class="f3col"><h4 class="up">🟢 Bullish</h4>${scan.bull.slice(0, 3).map(s => card(s, "g")).join("") || '<div class="empty">None</div>'}</div>
-    <div class="f3col"><h4 class="down">🔴 Bearish</h4>${scan.bear.slice(0, 3).map(s => card(s, "r")).join("") || '<div class="empty">None</div>'}</div></div>`;
+  $("focus3").innerHTML = `<div class="f3"><div class="f3col"><h4 class="up">🟢 Bullish</h4>${(scan.focusBull ?? scan.bull.slice(0, 3)).map(s => card(s, "g")).join("") || '<div class="empty">None</div>'}</div>
+    <div class="f3col"><h4 class="down">🔴 Bearish</h4>${(scan.focusBear ?? scan.bear.slice(0, 3)).map(s => card(s, "r")).join("") || '<div class="empty">None</div>'}</div></div>`;
   $("focus3").querySelectorAll(".fc").forEach(c => c.onclick = () => openStock(c.dataset.n));
 }
 function renderXray() {
@@ -393,7 +418,7 @@ function renderBoard() {
   $("b-bull").textContent = `🟢 Bullish (${scan.bullish})`; $("b-bear").textContent = `🔴 Bearish (${scan.bearish})`;
   $("board").innerHTML = list.map((s, i) => { const tag = BU_TAG[s.buildup], c = s.side === "BULLISH" ? "#2ea043" : s.side === "BEARISH" ? "#e5534b" : "#6e7681";
     return `<div class="brow" data-n="${esc(s.name)}"><span class="rk">${String(s.rank ?? i + 1).padStart(2, "0")}</span>
-      <span class="nm">${esc(s.name)}${tag ? `<span class="tag ${tag[0]}">${tag[1]}</span>` : ""}</span><span class="pc ${s.pct >= 0 ? "up" : "down"}">${pctTxt(s.pct)}</span>
+      <span class="nm">${esc(s.name)}${tag ? `<span class="tag ${tag[0]}">${tag[1]}</span>` : ""}${riskTags(s)}</span><span class="pc ${s.pct >= 0 ? "up" : "down"}">${pctTxt(s.pct)}</span>
       <span class="meta">${esc(s.sector)} · ₹${num(s.ltp)}</span><span class="sc">strength ${s.score}</span>
       <div class="bar"><i style="width:${s.score}%;background:${c}"></i></div></div>`; }).join("") || '<div class="empty">Nothing here right now.</div>';
   $("board").querySelectorAll(".brow").forEach(r => r.onclick = () => openStock(r.dataset.n));
@@ -406,6 +431,11 @@ function openStock(name) {
   const big = s.buildup ? `${BU_PLAIN[s.buildup].replace("big players ", "")} (positions ${s.oiPct >= 0 ? "+" : ""}${num(s.oiPct, 1)}%${s.valueCr >= 1 ? ", " + cr(s.valueCr) : ""})` : "Shows from the app's second day";
   $("sheetcard").innerHTML = `<div style="display:flex;justify-content:space-between;align-items:start"><div><h2>${esc(s.name)} ${tag}</h2><div class="muted-s">${esc(s.sector)}</div></div>
     <div style="text-align:right"><b style="font-size:22px">₹${num(s.ltp)}</b><div class="${s.pct >= 0 ? "up" : "down"}" style="font-weight:800">${pctTxt(s.pct)}</div></div></div>
+    ${s.ban ? '<div class="warnbox">🚫 This stock is in the F&amp;O ban today. No new futures or options positions are allowed. Skip it.</div>' : ""}
+    ${s.event && s.event.inDays <= 1 ? `<div class="warnbox">📅 ${esc(s.event.purpose)} ${evWhen(s.event)}. Prices can jump wildly. Better to avoid it until it's out.</div>` : ""}
+    ${(() => { const w = whyList(s); return `<div class="why2">${w.fr.length ? `<b>${s.side === "BULLISH" ? "🟢 Why bullish" : s.side === "BEARISH" ? "🔴 Why bearish" : "Why choppy"}</b><ul>${w.fr.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      ${w.against.length ? `<b>⚠️ Against it</b><ul>${w.against.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>`; })()}
+    <a class="claudebtn" href="${claudeLink(s)}" target="_blank" rel="noopener">🔍 Research ${esc(s.name)} news with Claude</a>
     <div id="obchart"><div class="muted-s" style="padding:14px 0">Loading chart and order blocks…</div></div>
     <div class="lv"><div>VWAP (today's average price)<b>${s.vwap ? "₹" + num(s.vwap) : "—"}</b>${s.vwap ? `<span class="${s.ltp >= s.vwap ? "up" : "down"}">price is ${s.ltp >= s.vwap ? "above" : "below"} it</span>` : ""}</div>
       <div>${s.side === "BEARISH" ? "Watch zone (bounce back up to)" : "Watch zone (dip back down to)"}<b>${s.vwap ? "₹" + num(s.vwap) : "—"}</b><span>big players often defend VWAP</span></div>
